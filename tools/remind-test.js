@@ -9,7 +9,8 @@ const code = [
   pick(/const pad=[^\n]*\n/), pick(/const K=[^\n]*\n/), pick(/const P=[^\n]*\n/), pick(/const addD=[^\n]*\n/),
   pick(/const HOLIDAYS=\{[\s\S]*?\};/),
   pick(/\/\* remind-core[\s\S]*?\/\* \/remind-core \*\//),
-  'return {HOLIDAYS,rmdNorm,rLabel,offDay,fireOf,nextWork,alertOf,ackKey,ackItem,occsOf,rdNorm,tmOk,addMin,missedOf,missRef,chipDay,chipOccs,chipGroups};',
+  pick(/\/\* recur-core[\s\S]*?\/\* \/recur-core \*\//),
+  'return {HOLIDAYS,rmdNorm,rLabel,offDay,fireOf,nextWork,alertOf,ackKey,ackItem,occsOf,rdNorm,tmOk,addMin,missedOf,missRef,chipDay,chipOccs,chipGroups,bizPrev,nthWd,recNorm,recLabel,recOccs,applyRule,REC_CAP,P};',
 ].join('\n');
 const C = new Function(code)();
 
@@ -156,5 +157,113 @@ eq(C.missedOf(o9, cdt, C.missRef('2026-11-13 09:00', '2026-11-13 14:27', '2026-1
 // 확인함 / 기한 지남 구분
 eq(C.chipOccs(ch, '2026-11-17', true, OFF).map(o => o.acked), [false, false, true], '기한 지난 미확인은 acked 아님');
 eq(C.chipGroups(ch, '2026-11-17', true, OFF).map(g => [g.dim, g.acked]), [[true, true], [true, false]], '묶음: 지연 미확인 dim·acked 아님');
+
+// ---- v14: 반복 회차 (쉬는 날이면 앞 근무일) ----
+const LO = '2026-11-01', HI = '2027-06-30';
+const { P } = C;
+const R = (o, off = OFF, lo = LO, hi = HI, cap) => C.recOccs(C.recNorm(Object.assign({ from: '2026-11-13', until: '', count: 0, skip: [] }, o)), off, lo, hi, cap);
+const occ = (o, off, lo, hi) => R(o, off, lo, hi).list;
+const dueOf = (list, k) => (list.find(x => x.occ === k) || {}).due;
+// 매주 금: 33회, 성탄절·신정은 목요일로
+const fri = occ({ f: 'w', days: [5] });
+eq(fri.length, 33, '매주 금 11/13~6/30 33회');
+eq(dueOf(fri, '2026-12-25'), '2026-12-24', '성탄절(금) → 12/24(목)');
+eq(dueOf(fri, '2027-01-01'), '2026-12-31', '신정(금) → 12/31(목), 해 넘김');
+eq(dueOf(fri, '2026-11-20'), '2026-11-20', '평일은 그대로');
+// 지정 휴무일(칸 칠하기) 11/27(금) → 11/26(목). 칠하기 끈 지정일은 그대로
+eq(dueOf(occ({ f: 'w', days: [5] }, OFF_F), '2026-11-27'), '2026-11-26', '지정 휴무일 → 앞 평일');
+eq(dueOf(occ({ f: 'w', days: [5] }, mkOff([], [{ date: '2026-11-27', off: false }])), '2026-11-27'), '2026-11-27', '칠하기 꺼진 지정일은 그대로');
+// disabledHol 로 끈 공휴일은 근무일
+eq(dueOf(occ({ f: 'w', days: [5] }, mkOff(['2026-12-25'])), '2026-12-25'), '2026-12-25', '꺼 둔 성탄절은 그날');
+// 설 연휴: 매주 화 2/9(대체) → 2/5(금)까지 연휴 전체를 넘음. 매월 8일 2/8 → 2/5
+eq(dueOf(occ({ f: 'w', days: [2] }), '2027-02-09'), '2027-02-05', '매주 화 2/9 → 설 연휴 넘어 2/5(금)');
+eq(dueOf(occ({ f: 'm', md: 8 }), '2027-02-08'), '2027-02-05', '매월 8일 2/8 → 2/5');
+// 같은 날로 겹치면 앞 회차만: 매주 월·금, 월 2/8 → 금 2/5(이미 회차)
+const mf = occ({ f: 'w', days: [1, 5] });
+eq([dueOf(mf, '2027-02-05'), dueOf(mf, '2027-02-08')], ['2027-02-05', undefined], '월·금: 2/8(월)이 2/5와 겹쳐 하나만');
+eq(new Set(mf.map(x => x.due)).size, mf.length, '같은 날 회차 없음');
+// 매월 1일: 11/1(일) → 10/30은 범위 밖이라 안 만듦, 3/1(삼일절) → 2/26
+const m1 = occ({ f: 'm', md: 1, from: '2026-11-01' });
+eq(m1[0].occ, '2026-12-01', '11/1 → 10/30(범위 밖) 제외');
+eq(dueOf(m1, '2027-03-01'), '2027-02-26', '삼일절 → 2/26(금)');
+eq(dueOf(m1, '2027-05-01'), '2027-04-30', '5/1(토 노동절) → 4/30');
+// 매월 31일·말일: 없는 달은 말일, 2월 = 28일(일) → 2/26
+const m31 = occ({ f: 'm', md: 31 });
+eq(m31.map(x => x.occ), ['2026-11-30', '2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31', '2027-06-30'], '매월 31일: 없는 달은 말일');
+eq(dueOf(m31, '2027-02-28'), '2027-02-26', '2/28(일) → 2/26(금)');
+eq(dueOf(m31, '2027-01-31'), '2027-01-29', '1/31(일) → 1/29(금)');
+eq(occ({ f: 'm', md: -1 }).map(x => x.occ), m31.map(x => x.occ), '말일 = 31일과 같은 날');
+// 윤년(범위 밖이라 범위를 넓혀 검사): 2028-02 말일 = 29일(화)
+eq(occ({ f: 'm', md: -1, from: '2028-01-01' }, OFF, '2028-01-01', '2028-03-31').map(x => x.occ), ['2028-01-31', '2028-02-29', '2028-03-31'], '윤년 2월 29일');
+eq(occ({ f: 'm', md: 30, from: '2028-02-01' }, OFF, '2028-01-01', '2028-03-31').map(x => x.occ), ['2028-02-29', '2028-03-30'], '윤년 매월 30일 → 2/29');
+// 추석(HOLIDAYS 범위 밖): 쉬는 날을 주입해 검사. 2027-09-14~16(화~목) 연휴 → 매주 수 9/15 → 9/13(월)
+const CHU = mkOff([], ['2027-09-14', '2027-09-15', '2027-09-16'].map(date => ({ date, off: true })));
+eq(dueOf(occ({ f: 'w', days: [3], from: '2027-09-01' }, CHU, '2027-09-01', '2027-09-30'), '2027-09-15'), '2027-09-13', '추석 연휴(주입) → 앞 월요일');
+// N번째 요일: 1월 첫째 금 = 1/1(신정) → 12/31, 둘째 금, 마지막 금
+eq(C.nthWd(2027, 0, 1, 5), '2027-01-01', '1월 첫째 금');
+eq(C.nthWd(2026, 10, 2, 5), '2026-11-13', '11월 둘째 금');
+eq(C.nthWd(2026, 10, -1, 5), '2026-11-27', '11월 마지막 금');
+eq(C.nthWd(2026, 11, 4, 4), '2026-12-24', '12월 넷째 목');
+eq(dueOf(occ({ f: 'm', nth: 1, wd: 5 }), '2027-01-01'), '2026-12-31', '첫째 금 1/1 → 12/31');
+eq(occ({ f: 'm', nth: -1, wd: 5 }, OFF_F)[0], { occ: '2026-11-27', due: '2026-11-26' }, '마지막 금 11/27(지정 휴무) → 11/26');
+// 평일 매일: 쉬는 날은 건너뜀(옮기지 않음)
+const dd = occ({ f: 'd' });
+eq(dd.some(x => x.occ === '2026-12-25' || x.occ === '2026-11-14'), false, '평일 매일: 공휴일·주말 없음');
+eq(dd.every(x => x.occ === x.due), true, '평일 매일은 옮기지 않음');
+eq(dd.length, 156, '평일 매일 11/13~6/30 회차 수');
+// 종료 조건: 횟수 / 날짜 / 둘 다(먼저 닿는 쪽)
+eq(occ({ f: 'w', days: [5], count: 3 }).map(x => x.occ), ['2026-11-13', '2026-11-20', '2026-11-27'], '횟수 3');
+eq(occ({ f: 'w', days: [5], until: '2026-12-04' }).length, 4, '날짜까지');
+eq(occ({ f: 'w', days: [5], until: '2026-12-04', count: 10 }).length, 4, '날짜가 먼저');
+eq(occ({ f: 'w', days: [5], until: '2027-12-31' }).length, 33, 'until 이 범위 밖이면 RMAX까지');
+// 지운 회차: 다시 안 생김, 횟수는 지우기 전 기준 (10회 중 1개 지우면 9개, 끝에 새로 안 생김)
+eq(occ({ f: 'w', days: [5], count: 10, skip: ['2026-11-20'] }).map(x => x.occ).includes('2026-11-20'), false, '지운 회차 제외');
+eq(occ({ f: 'w', days: [5], count: 10, skip: ['2026-11-20'] }).length, 9, '횟수는 지우기 전 기준');
+// 상한
+eq(R({ f: 'd' }, OFF, LO, HI, 100).list.length, 100, '상한 100');
+eq(R({ f: 'd' }, OFF, LO, HI, 100).capped, true, '상한 표시');
+eq(R({ f: 'd', from: '2026-11-02' }, OFF, LO, '2028-12-31').list.length, C.REC_CAP, '기본 상한 400');
+// recNorm / recLabel
+eq(C.recNorm({ f: 'w', days: [5, 5, 0, 9, '1'], from: '2026-11-13', skip: ['x', '2026-11-20', '2026-11-20'], count: 3.5 }), { f: 'w', from: '2026-11-13', until: '', count: 0, skip: ['2026-11-20'], days: [5] }, 'recNorm 정리');
+eq([C.recNorm({ f: 'w', days: [], from: '2026-11-13' }), C.recNorm({ f: 'x', from: '2026-11-13' }), C.recNorm({ f: 'd' }), C.recNorm({ f: 'm', md: 0, from: '2026-11-13' }), C.recNorm('x')], [null, null, null, null, null], 'recNorm 잘못된 규칙');
+eq([{ f: 'd' }, { f: 'w', days: [1, 3] }, { f: 'm', md: 15 }, { f: 'm', md: -1 }, { f: 'm', nth: 2, wd: 5 }, { f: 'm', nth: -1, wd: 1 }].map(C.recLabel), ['평일 매일', '매주 월·수', '매월 15일', '매월 말일', '매월 둘째 금', '매월 마지막 월'], 'recLabel');
+// applyRule: 생성 · 재적용 · 지운 회차 · 손으로 옮긴 회차 · 이후 모두 수정
+let idn = 0;
+const mk = (t, o, d) => Object.assign(JSON.parse(JSON.stringify(t)), { id: 'n' + (++idn), occ: o, due: d, status: 'todo', rMoved: false, rAck: '', rSnz: '' });
+const ctx = (today = '2026-11-13', off = OFF) => ({ off, lo: LO, hi: HI, today, mk });
+const rule = o => C.recNorm(Object.assign({ f: 'w', days: [5], from: '2026-11-13', until: '', count: 0, skip: [] }, o));
+let a = { id: 'a', title: '주간 보고', due: '2026-11-13', status: 'todo', sid: 's1', occ: '2026-11-13', rMoved: false };
+let r = C.applyRule([a], 's1', rule(), a, ctx());
+eq([r.items.length, r.added], [33, 32], '생성: 템플릿 + 32회');
+eq(r.items.filter(i => i.sid === 's1').every(i => i.rec.days[0] === 5 && i.title === '주간 보고'), true, '모든 회차에 규칙·제목');
+let items = r.items;
+// 한 회차 삭제(skip) → 재적용해도 안 생김
+const del1 = items.find(i => i.occ === '2026-12-04'); items = items.filter(i => i !== del1);
+const rs = rule({ skip: ['2026-12-04'] });
+r = C.applyRule(items, 's1', rs, null, ctx()); items = r.items;
+eq([r.added, items.some(i => i.occ === '2026-12-04')], [0, false], '지운 회차 재생성 안 됨');
+// 손으로 옮긴 회차는 재적용(공휴일 끄기)에도 그대로, 나머지 미래 회차는 따라감
+const mv = items.find(i => i.occ === '2026-11-27'); mv.due = '2026-11-30'; mv.rMoved = true;
+const xmas = items.find(i => i.occ === '2026-12-25'); xmas.rAck = '2026-12-20';
+r = C.applyRule(items, 's1', rs, null, ctx('2026-11-13', mkOff(['2026-12-25']))); items = r.items;
+eq([mv.due, xmas.due, xmas.rAck, r.moved], ['2026-11-30', '2026-12-25', '', 1], '공휴일 끔: 성탄절 회차 12/25로, 확인 초기화, 옮긴 회차 그대로');
+// 지난 회차·완료 회차는 그대로
+const past = items.find(i => i.occ === '2026-11-13'), done = items.find(i => i.occ === '2027-01-08'); done.status = 'done';
+r = C.applyRule(items, 's1', rule({ days: [4], skip: ['2026-12-04'] }), null, ctx('2026-11-20')); items = r.items;
+eq([items.includes(past), items.includes(done), items.includes(mv)], [true, true, false], '규칙 변경: 지난·완료 회차는 남고, 빠진 미래 회차(옮긴 것 포함)는 지움');
+eq(items.filter(i => i.sid === 's1' && i.due >= '2026-11-20' && i.status !== 'done').every(i => P(i.due).getDay() === 4 || i.due === '2027-05-12'), true, '나머지는 목요일(부처님오신날 5/13 → 5/12)');
+// 이후 모두 수정: anchor 날짜가 새 규칙에 없으면 첫 회차 자리로 옮김
+const b = { id: 'b', title: '월례', due: '2026-11-18', status: 'todo', sid: 's2', occ: '2026-11-18', memo: '메모' };
+r = C.applyRule([b], 's2', rule({ f: 'm', md: 20, days: undefined, from: '2026-11-18' }), b, ctx());
+eq([b.occ, b.due, r.items.length], ['2026-11-20', '2026-11-20', 8], 'anchor 11/18 → 첫 회차 11/20으로, 매월 20일 8회');
+eq(r.items.every(i => i.memo === '메모'), true, '새 회차는 템플릿 복사');
+// anchor 자리에 이미 회차가 있으면 anchor를 지우고 그 회차를 선택
+const c1 = { id: 'c1', due: '2026-11-16', status: 'todo', sid: 's3', occ: '2026-11-16' }, c2 = { id: 'c2', due: '2026-11-20', status: 'todo', sid: 's3', occ: '2026-11-20' };
+r = C.applyRule([c1, c2], 's3', rule({ from: '2026-11-16' }), c1, ctx());
+eq([r.sel, r.items.includes(c1), r.items.includes(c2)], ['c2', false, true], 'anchor 자리 겹침 → 그 회차 선택');
+// 과거 시작: 오늘 이전 회차는 새로 만들지 않음
+const d0 = { id: 'd0', due: '2026-11-02', status: 'todo', sid: 's4', occ: '2026-11-02' };
+r = C.applyRule([d0], 's4', rule({ days: [1], from: '2026-11-02', count: 4 }), d0, ctx());
+eq(r.items.map(i => i.due), ['2026-11-02', '2026-11-16', '2026-11-23'], '오늘 이전 회차(11/9)는 새로 만들지 않음');
 
 console.log('✓ remind-test ' + n + '개 통과');
