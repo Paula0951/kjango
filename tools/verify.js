@@ -499,7 +499,7 @@ const errors = [];
       check((await page.locator('#toast').textContent()) === '11/13(금)부터 반복 33회 추가', '반복 추가 토스트 ' + (await page.locator('#toast').textContent()));
       let it = ser(await all(page), '주간 보고');
       check(it.length === 33 && new Set(it.map(i => i.sid)).size === 1 && new Set(it.map(i => i.id)).size === 33, '매주 금 33회 ' + it.length);
-      check(it.every(i => i.tags[0] === '회의' && i.rec && i.rec.f === 'w' && i.remind.join() === '7,3,1,0'), '회차 필드 복사');
+      check(it.every(i => i.tags[0] === '회의' && i.rec && i.rec.f === 'w' && i.remind.join() === '0'), '회차 필드 복사(반복 기본 알림 = 당일)');
       check(it.find(i => i.occ === '2026-12-25').due === '2026-12-24' && it.find(i => i.occ === '2027-01-01').due === '2026-12-31', '성탄절·신정 앞 평일');
       // 새 회차는 이미 지난 알림을 확인 처리 → 배너는 오늘 회차의 오늘 알림만
       check(/알림 1건/.test(await bannerTxt(page)) || !(await bannerTxt(page)), '반복 생성 뒤 알림 배너 ' + (await bannerTxt(page)));
@@ -603,6 +603,8 @@ const errors = [];
       await page.locator('#detail [data-act=armdel]').click(); await page.waitForTimeout(40);
       const ov2 = await noOverflow(page, '#detail .dfoot button');
       check(ov2.length === 0, `[${tag}] 삭제 버튼 잘림 ` + ov2.join(','));
+      const tops2 = await page.evaluate(() => [...document.querySelectorAll('#detail .dfoot .btn')].map(b => Math.round(b.getBoundingClientRect().top)));
+      check(tops2.length === 3 && new Set(tops2).size === 1, `[${tag}] 삭제 확인 버튼 한 줄 ` + tops2.join(','));
       await page.screenshot({ path: path.join(OUT, `recur-delete-${tag}.png`) });
       await ctx.close();
     }
@@ -650,6 +652,129 @@ const errors = [];
       await ctx.close();
     }
     console.log('  recur: V13 시나리오 실행');
+    // ---- v15 회귀: PR #4 적대적 리뷰 결함 ----
+    const act = p => p.evaluate(() => { const a = document.activeElement; return a && a.dataset ? (a.dataset.act || a.id || a.tagName) : null; });
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([]));
+      // 10) 틀린 반복 토큰은 오류, 제목에 안 들어감
+      for (const t of ['주간보고 ~매주토', '주간보고 ~매주일', 'x ~매월다섯째금', 'x ~ 매주금', 'x ~매주금 ~매주월']) {
+        await page.fill('#qa', t);
+        check((await page.locator('#qa-hint').textContent()) === '반복 형식 확인 (예: ~매주금)', '틀린 반복 힌트 ' + t);
+        await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      }
+      check((await all(page)).length === 0, '틀린 반복 토큰으로 항목 생김 ' + (await all(page)).map(i => i.title).join('|'));
+      // 3) 반복 3개(매일)를 만들어도 기본 알림은 당일만 → 배너 1건 이하, 내일 칸에 알림 칩 없음
+      for (const t of ['예산 보고 ~매일', '시스템 점검 ~매일', '회의 자료 ~매일']) { await page.fill('#qa', t); await page.keyboard.press('Enter'); await page.waitForTimeout(60); }
+      const its = (await all(page)).filter(i => i.sid);
+      check(its.length === 156 * 3 && its.every(i => i.remind.join() === '0'), '매일 반복 기본 알림 = 당일 ' + its.length);
+      check(await page.locator('.cell[data-day="2026-11-16"] .rchip').count() === 0 && await page.locator('.cell[data-day="2026-11-09"] .rchip').count() === 0, '반복 알림 칩이 칸을 덮음');
+      // 14) 토스트는 클릭을 막지 않음
+      check(await page.evaluate(() => getComputedStyle(document.getElementById('toast')).pointerEvents) === 'none', '토스트 pointer-events');
+      // 2) 진행 중 회차는 지정 휴무일 추가로 안 지워지고, 지정일을 지우면 원래대로
+      await page.locator('.cell[data-day="2026-11-18"] .chip').first().click(); await page.waitForTimeout(60);
+      const doingId = await page.locator('.cell[data-day="2026-11-18"] .chip').first().getAttribute('data-id');
+      await page.locator('#detail [data-act=status][data-v=doing], #detail [data-f=status][data-v=doing]').first().click().catch(() => {});
+      await page.fill('#d-memo', '진행 메모'); await page.waitForTimeout(250);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(40);
+      await page.locator('[data-act=settings][data-tab=days]').click();
+      await page.fill('#c-date', '2026-11-18'); await page.fill('#c-name', '휴가'); await page.locator('[data-act=cadd]').click(); await page.waitForTimeout(60);
+      let st = await all(page);
+      check(st.some(i => i.id === doingId && i.memo === '진행 메모') && st.filter(i => i.sid && i.due === '2026-11-18').length === 1, '지정 휴무일 추가: 메모 있는 회차는 남고 빈 회차만 지움');
+      await page.locator('[data-act=cdel]').first().click(); await page.waitForTimeout(60);
+      st = await all(page);
+      check(st.filter(i => i.sid && i.due === '2026-11-18').length === 3 && st.some(i => i.id === doingId), '지정일 지우면 원래대로 3개 ' + st.filter(i => i.sid && i.due === '2026-11-18').length);
+      await ctx.close();
+    }
+    {
+      // 1) 이후 모두 바꾸기: 완료한 지난 회차(anchor)를 지우거나 옮기지 않음
+      const rec = { f: 'w', days: [1, 3], from: '2026-11-02', until: '', count: 0, skip: [] };
+      const g = ['2026-11-02', '2026-11-04', '2026-11-09', '2026-11-11', '2026-11-16', '2026-11-18', '2026-11-23', '2026-11-25'].map((d, j) => item({ id: 'w' + j, title: '회의록', due: d, sid: 'gw', occ: d, rec, remind: [] }));
+      g[2].status = 'done'; g[2].memo = '11/9 결론';
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(g));
+      await page.locator('[data-act=item][data-id=w2]').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=rday][data-v="1"]').click(); await page.waitForTimeout(40);
+      await page.locator('#detail [data-act=rapply]').click(); await page.waitForTimeout(80);
+      const k = (await all(page)).find(i => i.id === 'w2');
+      check(k && k.due === '2026-11-09' && k.status === 'done' && k.memo === '11/9 결론', '완료한 anchor 유지 ' + JSON.stringify(k && [k.due, k.status, k.sid]));
+      // 12·13) arm 포커스 · Esc는 arm/초안만 풀기 · 16) aria-label · 15) 삭제 버튼 한 줄
+      await page.locator('[data-act=item][data-id=w7]').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=armdel]').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      check(await act(page) === 'disarm', 'armdel 뒤 포커스 ' + await act(page));
+      const tops = await page.evaluate(() => [...document.querySelectorAll('#detail .dfoot .btn')].map(b => [b.dataset.act, Math.round(b.getBoundingClientRect().top), b.getAttribute('aria-label')]));
+      check(new Set(tops.map(x => x[1])).size === 1 && tops.length === 3, '삭제 arm 버튼 한 줄 ' + JSON.stringify(tops));
+      check(tops.find(x => x[0] === 'del')[2] === '이 회차만 삭제' && tops.find(x => x[0] === 'delall')[2] === '이후 모두 삭제', '삭제 arm aria-label');
+      await page.keyboard.press('Escape'); await page.waitForTimeout(40);
+      check(await page.locator('#detail .db').count() === 1 && await act(page) === 'armdel', 'Esc: 삭제 arm만 풀고 트리거로 ' + await act(page));
+      await page.locator('#detail [data-act=disarm]').count();
+      await page.locator('#detail [data-act=armrcopy]').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      check(await act(page) === 'disarm', 'armrcopy 뒤 포커스');
+      await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      check(await act(page) === 'armrcopy', '취소 뒤 트리거로 ' + await act(page));
+      await page.keyboard.press('Enter'); await page.waitForTimeout(40); await page.keyboard.press('Tab'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+      check(await act(page) === 'armrcopy', 'rcopy 뒤 트리거로 ' + await act(page));
+      await page.locator('#detail [data-act=rday][data-v="2"]').click(); await page.waitForTimeout(40);
+      await page.locator('#detail [data-act=rcancel]').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      check(await act(page) === 'rkind', 'rcancel 뒤 포커스 ' + await act(page));
+      await page.locator('#detail [data-act=rday][data-v="2"]').click(); await page.waitForTimeout(40);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(40);
+      check(await page.locator('#detail .db').count() === 1 && await page.locator('#detail [data-act=rapply]').count() === 0, 'Esc: 반복 초안만 풀기');
+      check(await page.locator('#detail .ti[aria-label="반복 도움말"]').count() === 1, 'ⓘ 반복 도움말 이름');
+      await ctx.close();
+    }
+    {
+      // 9) 저장된 반복(횟수 10)의 횟수 칸에 바로 입력: 첫 글자에 다시 그려지지 않아 캐럿 유지(20 → 20). 400 초과는 .err·적용 막음
+      const rc = { f: 'w', days: [5], from: '2026-11-13', until: '', count: 10, skip: [] }, ru = Object.assign({}, rc, { count: 0, until: '2027-01-29' });
+      const g = ['2026-11-13', '2026-11-20', '2026-11-27'].map((d, j) => item({ id: 'c' + j, title: '횟수', due: d, sid: 'gc', occ: d, rec: rc, remind: [] }))
+        .concat(['2026-11-16'].map(d => item({ id: 'u0', title: '끝날', due: d, sid: 'gu', occ: d, rec: Object.assign({}, ru, { days: [1], from: d }), remind: [] })));
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(g));
+      await page.locator('[data-act=item][data-id=c1]').first().click(); await page.waitForTimeout(60);
+      await page.locator('#d-rcnt').selectText(); await page.keyboard.press('Backspace');
+      await page.locator('#d-rcnt').pressSequentially('20'); await page.waitForTimeout(40);
+      check(await page.inputValue('#d-rcnt') === '20' && (await page.locator('#d-rsum').textContent()).includes('20회'), '횟수 칸 첫 입력 20 → ' + await page.inputValue('#d-rcnt'));
+      check((await page.locator('#detail [data-act=rapply]').textContent().catch(() => '')) === '이후 모두 바꾸기', '횟수 입력 뒤 적용 버튼');
+      await page.locator('#d-rcnt').fill('401'); await page.waitForTimeout(40);
+      check(await page.locator('#d-rsum .err').count() === 1 && await page.locator('#detail [data-act=rapply]').count() === 0, '횟수 401: 오류·적용 막음');
+      // 저장된 끝 날짜를 비우면 무기한으로 적용되지 않음
+      await page.locator('[data-act=item][data-id=u0]').first().click(); await page.waitForTimeout(60);
+      await page.fill('#d-runtil', ''); await page.waitForTimeout(40);
+      check(await page.locator('#d-rsum .err').count() === 1 && await page.locator('#detail [data-act=rapply]').count() === 0, '빈 끝 날짜: 오류·적용 막음');
+      await ctx.close();
+    }
+    {
+      // 11) ⓘ가 스크롤로 상세 본문 밖에 나갔다 돌아오면 다시 뜸
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([item({ id: 't0', due: '2026-11-20', sid: 'gt', occ: '2026-11-20', rec: { f: 'w', days: [5], from: '2026-11-20', until: '', count: 0, skip: [] } })]));
+      await page.locator('[data-act=item][data-id=t0]').first().click(); await page.waitForTimeout(60);
+      const tiSel = '#detail .ti[aria-label="반복 도움말"]';
+      await page.locator(tiSel).focus(); await page.waitForTimeout(30);
+      await page.evaluate(() => { const db = document.querySelector('#detail .db'); db.scrollTop = 5000; }); await page.waitForTimeout(40);
+      await page.evaluate(() => { const db = document.querySelector('#detail .db'); db.scrollTop = 0; }); await page.waitForTimeout(40);
+      await page.mouse.move(5, 5); await page.locator(tiSel).scrollIntoViewIfNeeded(); await page.locator(tiSel).hover(); await page.waitForTimeout(40);
+      check(await page.evaluate(s => !document.querySelector(s).classList.contains('tt-off') && getComputedStyle(document.querySelector(s + ' .tt')).opacity === '1', tiSel), '스크롤 뒤 툴팁 안 뜸');
+      await ctx.close();
+    }
+    {
+      // 7) 구버전에서 기한만 바꾼 회차는 rMoved로 보고 되돌리지 않음 · 8) '__proto__' sid · 2020 시작일
+      const rec = { f: 'w', days: [5], from: '2026-11-06', until: '', count: 0, skip: [] }, old = Object.assign({}, rec, { from: '2020-01-03' });
+      const its = [item({ id: 'o1', due: '2026-12-15', sid: 'go', occ: '2026-12-11', rec }), item({ id: 'o2', due: '2026-12-18', sid: 'go', occ: '2026-12-18', rec }),
+        item({ id: 'p1', due: '2026-12-25', sid: '__proto__', occ: '2026-12-25', rec }), item({ id: 'z1', due: '2026-12-04', sid: 'gz', occ: '2026-12-04', rec: old }), item({ id: 'z2', due: '2026-12-11', sid: 'gz', occ: '2026-12-11', rec: old })];
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(its));
+      await page.locator('[data-act=settings][data-tab=days]').click();
+      await page.locator('#hol-2026-12-25').uncheck(); await page.waitForTimeout(60);
+      const st = await all(page), by = id => st.find(i => i.id === id);
+      check(by('o1') && by('o1').due === '2026-12-15' && by('o1').rMoved === true, '구버전에서 옮긴 회차 유지 ' + JSON.stringify(by('o1')));
+      check(st.filter(i => i.sid === '__proto__').length > 1, "'__proto__' 묶음도 재적용");
+      check(by('z1') && by('z2') && st.filter(i => i.sid === 'gz').length > 2, '2020 시작일 묶음 회차 유지');
+      await ctx.close();
+    }
+    {
+      // 16) .more 높이 24px
+      const many = Array.from({ length: 8 }, (_, j) => item({ id: 'm' + j, title: '항목' + j, due: '2026-11-17', remind: [] }));
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(many));
+      const h = await page.evaluate(() => { const m = document.querySelector('.cell[data-day="2026-11-17"] .more'); return m && m.getBoundingClientRect().height; });
+      check(h >= 24, '.more 높이 ' + h);
+      await ctx.close();
+    }
+    console.log('  recur: v15 회귀 실행');
   }
   execFileSync(process.execPath, [path.join(__dirname, 'remind-test.js')], { stdio: 'inherit' });
 

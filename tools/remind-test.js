@@ -250,8 +250,8 @@ eq([mv.due, xmas.due, xmas.rAck, r.moved], ['2026-11-30', '2026-12-25', '', 1], 
 // 지난 회차·완료 회차는 그대로
 const past = items.find(i => i.occ === '2026-11-13'), done = items.find(i => i.occ === '2027-01-08'); done.status = 'done';
 r = C.applyRule(items, 's1', rule({ days: [4], skip: ['2026-12-04'] }), null, ctx('2026-11-20')); items = r.items;
-eq([items.includes(past), items.includes(done), items.includes(mv)], [true, true, false], '규칙 변경: 지난·완료 회차는 남고, 빠진 미래 회차(옮긴 것 포함)는 지움');
-eq(items.filter(i => i.sid === 's1' && i.due >= '2026-11-20' && i.status !== 'done').every(i => P(i.due).getDay() === 4 || i.due === '2027-05-12'), true, '나머지는 목요일(부처님오신날 5/13 → 5/12)');
+eq([items.includes(past), items.includes(done), items.includes(mv)], [true, true, true], '규칙 변경: 지난·완료·손으로 옮긴 회차는 남음');
+eq(items.filter(i => i.sid === 's1' && i.due >= '2026-11-20' && i.status !== 'done' && i !== mv).every(i => P(i.due).getDay() === 4 || i.due === '2027-05-12'), true, '나머지는 목요일(부처님오신날 5/13 → 5/12), 빈 금요일 회차는 지움');
 // 이후 모두 수정: anchor 날짜가 새 규칙에 없으면 첫 회차 자리로 옮김
 const b = { id: 'b', title: '월례', due: '2026-11-18', status: 'todo', sid: 's2', occ: '2026-11-18', memo: '메모' };
 r = C.applyRule([b], 's2', rule({ f: 'm', md: 20, days: undefined, from: '2026-11-18' }), b, ctx());
@@ -265,5 +265,83 @@ eq([r.sel, r.items.includes(c1), r.items.includes(c2)], ['c2', false, true], 'an
 const d0 = { id: 'd0', due: '2026-11-02', status: 'todo', sid: 's4', occ: '2026-11-02' };
 r = C.applyRule([d0], 's4', rule({ days: [1], from: '2026-11-02', count: 4 }), d0, ctx());
 eq(r.items.map(i => i.due), ['2026-11-02', '2026-11-16', '2026-11-23'], '오늘 이전 회차(11/9)는 새로 만들지 않음');
+
+// ---- v15 회귀: 데이터 유실 ----
+const friR = (from = '2026-11-06', o) => rule(Object.assign({ from }, o));
+const build = (r, sid, today = '2026-11-01', off = OFF) => { const a0 = { id: sid + '0', title: 'T', memo: '', checklist: [], links: [], rDates: [], due: r.from, status: 'todo', sid, occ: r.from, rMoved: false }; return C.applyRule([a0], sid, r, a0, ctx(today, off)).items; };
+// 1) 이후 모두 바꾸기: 완료·지난 anchor는 지우지도 옮기지도 않고 단일 항목으로
+items = build(rule({ days: [1, 3], from: '2026-11-02' }), 'u1');
+let an = items.find(i => i.occ === '2026-11-09'); an.status = 'done'; an.memo = '회의록';
+items.forEach(i => { if (i.occ >= an.occ) i.sid = 'u1b'; });
+r = C.applyRule(items, 'u1b', rule({ days: [3], from: an.occ }), an, ctx('2026-11-20'));
+eq([r.items.includes(an), an.due, an.status, an.sid, an.memo], [true, '2026-11-09', 'done', '', '회의록'], '완료한 지난 anchor: 남고 기한 그대로, 단일 항목');
+eq(r.items.filter(i => i.sid === 'u1b' && i.due >= '2026-11-20').every(i => P(i.due).getDay() === 3 || i.due === '2027-05-04'), true, '나머지는 수요일(어린이날 → 5/4)');
+// 기한 지난 미완료 anchor가 규칙에 있어도 기한을 다시 쓰지 않음
+items = build(friR(), 'u2'); an = items.find(i => i.occ === '2026-11-13'); an.due = '2026-11-12'; an.rMoved = true;
+r = C.applyRule(items, 'u2', friR(), an, ctx('2026-11-20'));
+eq([an.due, an.rMoved, r.items.includes(an)], ['2026-11-12', true, true], '지난 anchor 기한 그대로');
+// 진행 중 + 내용 있는 anchor: 겹치는 빈 회차 자리를 이어받음(내용 유지), 겹치는 회차에 내용 있으면 anchor를 단일로 남김
+items = build(rule({ days: [1, 3], from: '2026-11-02' }), 'u3');
+an = items.find(i => i.occ === '2026-11-23'); an.status = 'doing'; an.memo = '이번 주 안건'; an.checklist = [{ t: '자료', d: true }];
+let wed = items.find(i => i.occ === '2026-11-25');
+items.forEach(i => { if (i.occ >= an.occ) i.sid = 'u3b'; });
+r = C.applyRule(items, 'u3b', rule({ days: [3], from: an.occ }), an, ctx('2026-11-20'));
+eq([r.items.includes(an), an.occ, an.due, an.memo, an.status, r.sel, r.items.includes(wed)], [true, '2026-11-25', '2026-11-25', '이번 주 안건', 'doing', an.id, false], '내용 있는 anchor가 빈 수요일 자리를 이어받음');
+items = build(rule({ days: [1, 3], from: '2026-11-02' }), 'u4');
+an = items.find(i => i.occ === '2026-11-23'); an.status = 'doing'; wed = items.find(i => i.occ === '2026-11-25'); wed.memo = '수요일 메모';
+items.forEach(i => { if (i.occ >= an.occ) i.sid = 'u4b'; });
+r = C.applyRule(items, 'u4b', rule({ days: [3], from: an.occ }), an, ctx('2026-11-20'));
+eq([r.items.includes(an), an.sid, an.due, r.items.includes(wed), wed.memo], [true, '', '2026-11-23', true, '수요일 메모'], '둘 다 내용 있으면 anchor는 단일로 남음');
+eq(r.items.filter(i => i.sid === 'u4b').length > 0 && r.items.filter(i => i.sid === 'u4b').every(i => i.title === 'T'), true, 'anchor를 빼도 새 회차는 묶음 sid로');
+// 2) 쉬는 날 변경: 진행 중·메모·체크·링크·옮긴 회차는 안 지우고, 지정일을 지우면 제자리로
+const OFF_D3 = mkOff([], [{ date: '2026-12-03', off: true }]), OFF_T1 = mkOff([], [{ date: '2026-12-01', off: true }]);
+items = build(rule({ f: 'd', from: '2026-11-02' }), 'u5');
+const keepers = ['2026-12-03'].map(k => items.find(i => i.occ === k)); keepers[0].status = 'doing';
+const lk = items.find(i => i.occ === '2026-12-02'); // 비교용: 빈 회차
+r = C.applyRule(items, 'u5', items[0].rec, null, ctx('2026-11-20', OFF_D3)); items = r.items;
+eq([items.includes(keepers[0]), keepers[0].due], [true, '2026-12-03'], '평일 매일 + 지정 휴무: 진행 중 회차는 남음');
+r = C.applyRule(items, 'u5', items[0].rec, null, ctx('2026-11-20')); items = r.items;
+eq([r.added, items.filter(i => i.occ === '2026-12-03').length, items.includes(lk)], [0, 1, true], '지정일 지우면 그대로 하나(중복 안 생김)');
+for (const [k, set] of [['memo', i => { i.memo = '중요 메모'; }], ['check', i => { i.checklist = [{ t: 'a', d: true }]; }], ['link', i => { i.links = [{ id: 'l', name: 'x' }]; }], ['moved', i => { i.due = '2026-12-02'; i.rMoved = true; }]]) {
+  items = build(rule({ days: [1, 2], from: '2026-11-02' }), 'u6' + k);
+  const tue = items.find(i => i.occ === '2026-12-01'); set(tue); const due0 = tue.due;
+  r = C.applyRule(items, 'u6' + k, items[0].rec, null, ctx('2026-11-20', OFF_T1)); items = r.items;
+  eq([items.includes(tue), tue.due, tue.sid], [true, due0, 'u6' + k], '월·화 + 화 휴무(월과 겹침): ' + k + ' 회차 남음');
+  r = C.applyRule(items, 'u6' + k, items[0].rec, null, ctx('2026-11-20')); items = r.items;
+  eq([items.filter(i => i.occ === '2026-12-01').length, tue.due], [1, k === 'moved' ? '2026-12-02' : '2026-12-01'], '지정일 지우면 원래대로: ' + k);
+}
+// 빈 회차는 여전히 지우고 되돌리면 다시 생김
+items = build(rule({ days: [1, 2], from: '2026-11-02' }), 'u7');
+r = C.applyRule(items, 'u7', items[0].rec, null, ctx('2026-11-20', OFF_T1)); items = r.items;
+eq(items.some(i => i.occ === '2026-12-01'), false, '빈 회차는 지움');
+r = C.applyRule(items, 'u7', items[0].rec, null, ctx('2026-11-20')); items = r.items;
+eq(items.filter(i => i.occ === '2026-12-01').length, 1, '되돌리면 다시 생김');
+// 템플릿에서 복사된 메모는 빈 회차로 본다(규칙 변경 시 지워짐)
+items = build(rule({ days: [1, 3], from: '2026-11-02' }), 'u8'); items.forEach(i => { i.memo = '공통'; });
+r = C.applyRule(items, 'u8', rule({ days: [3], from: '2026-11-02' }), null, ctx('2026-11-20'));
+eq(r.items.filter(i => i.due >= '2026-11-20').every(i => P(i.due).getDay() === 3 || i.due === '2027-05-04'), true, '복사된 메모만 있는 월요일 회차는 지움');
+// 5) 쉬는 날 때문에 기한이 오늘 이전으로 당겨져도 쉬는 날을 끄면 돌아옴
+items = build(friR(), 'u9'); const x4 = items.find(i => i.occ === '2026-12-04');
+const OFF34 = mkOff([], [{ date: '2026-12-03', off: true }, { date: '2026-12-04', off: true }]);
+C.applyRule(items, 'u9', x4.rec, null, ctx('2026-12-03', OFF34));
+eq(x4.due, '2026-12-02', '12/3·12/4 휴무 → 12/2(오늘 이전)');
+C.applyRule(items, 'u9', x4.rec, null, ctx('2026-12-03'));
+eq(x4.due, '2026-12-04', '휴무 끄면 12/4로 돌아옴');
+// 6) 옮긴 회차는 이미 지난 알림을 확인 처리(o.ack)
+items = build(friR(), 'u10'); const xm = items.find(i => i.occ === '2026-12-25'); xm.remind = [7, 3, 1, 0];
+const now = '2026-12-21 09:00'; C.ackItem(xm, now, true, OFF);
+const OFFx = mkOff(['2026-12-25']), ack = { ack: i => C.ackItem(i, now, true, OFFx) };
+C.applyRule(items, 'u10', xm.rec, null, Object.assign(ctx('2026-12-21', OFFx), ack));
+eq([xm.due, C.alertOf(xm, now, true, OFFx)], ['2026-12-25', null], '성탄절 공휴일 끄기: 12/25로 옮겨도 지난 알림 다시 안 뜸');
+// 8) 아주 옛날 시작일(손상)이어도 범위 회차가 다 나옴, 미래 회차 안 지움
+eq(R({ f: 'w', days: [5], from: '2020-01-03' }, OFF, LO, HI).list.length, R({ f: 'w', days: [5], from: LO }).list.length, '2020 시작 매주 금 = 11/1 시작과 같음(34회)');
+eq(R({ f: 'd', from: '2024-01-01' }, OFF, LO, HI).list.length, R({ f: 'd', from: LO }).list.length, '2024 시작 평일 매일 = 범위 전체');
+items = build(friR(), 'u11'); items.forEach(i => { i.rec = rule({ from: "2020-01-03" }); });
+const n0 = items.length; r = C.applyRule(items, 'u11', items[0].rec, null, ctx('2026-11-13'));
+eq([r.removed.length, r.items.length], [0, n0], '손상 시작일로 재적용해도 회차 그대로');
+// 3) 반복 시작 전의 지난 칸에는 알림 칩 없음
+const ci = { status: 'todo', due: '2026-11-16', remind: [7, 1], rAck: '', rSnz: '', rec: rule({ from: '2026-11-13' }), sid: 'c', occ: '2026-11-16' };
+eq(C.chipGroups(ci, '2026-11-13', true, OFF).map(g => g.f), ['2026-11-13'], '11/9(시작 전 지난 칸) 칩 없음, 11/13 칩은 있음');
+eq(C.chipGroups(Object.assign({}, ci, { rec: null, sid: '' }), '2026-11-13', true, OFF).map(g => g.f), ['2026-11-09', '2026-11-13'], '단일 항목은 그대로');
 
 console.log('✓ remind-test ' + n + '개 통과');

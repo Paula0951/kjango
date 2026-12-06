@@ -175,7 +175,7 @@ input[type=checkbox]{accent-color:var(--fg)}
 .rdh{font-size:11px;letter-spacing:.14em;color:var(--muted);margin:22px 0 2px}
 .stat .over b{color:var(--over)}
 .badge.late{border-color:var(--over);color:var(--over)}
-.more{font-size:12px;letter-spacing:.04em;color:var(--muted);text-align:left;padding:2px 0}
+.more{font-size:12px;letter-spacing:.04em;color:var(--muted);text-align:left;padding:2px 0;min-height:24px}
 .more:hover{color:var(--fg);text-decoration:underline;text-decoration-style:dashed;text-underline-offset:4px}
 .clip{width:26px;height:26px;border-radius:50%;border:1px solid var(--line);color:var(--muted);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .clip:hover{border-color:var(--fg);color:var(--fg)}
@@ -215,7 +215,7 @@ input[type=checkbox]{accent-color:var(--fg)}
 /* 툴팁: role=tooltip 요소 (aria-describedby로 연결). 모양은 이전 ::after와 동일 */
 .ti .tt{position:fixed;left:0;top:0;width:max-content;max-width:min(300px,calc(100vw - 16px));white-space:pre-line;text-align:left;background:var(--surface);color:var(--fg);border:1px solid var(--strong);border-radius:12px;padding:12px 14px;font-size:12.5px;line-height:1.65;letter-spacing:.02em;font-weight:500;opacity:0;pointer-events:none;z-index:60}
 .ti:hover .tt,.ti:focus-visible .tt{opacity:1}
-.ti.tt-off .tt{opacity:0!important}
+.ti.tt-off .tt,.ti.tt-esc .tt{opacity:0!important}
 .tok{height:28px;min-width:28px;padding:0 9px;border-radius:999px;border:1px dashed var(--faint);color:var(--muted);font-size:13px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
 .tok:hover{border-style:solid;border-color:var(--fg);color:var(--fg)}
 
@@ -317,7 +317,7 @@ input[type=color]{width:44px;height:28px;border:1px solid var(--faint);border-ra
 .wp-prev{margin-top:16px;border:1px dashed var(--faint);overflow:hidden}
 .wp-prev img{display:block;width:100%}
 textarea.code{font-family:var(--mono);font-size:11px;min-height:140px}
-.toast{position:fixed;left:50%;bottom:max(28px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--surface);color:var(--fg);border:1px solid var(--line);padding:12px 24px;border-radius:36px;font-size:13px;letter-spacing:.02em;z-index:60;width:max-content;max-width:min(420px,calc(100% - 32px));text-align:center}
+.toast{pointer-events:none;position:fixed;left:50%;bottom:max(28px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--surface);color:var(--fg);border:1px solid var(--line);padding:12px 24px;border-radius:36px;font-size:13px;letter-spacing:.02em;z-index:60;width:max-content;max-width:min(420px,calc(100% - 32px));text-align:center}
 
 .xb{font-size:10px;letter-spacing:.1em;padding:2px 9px;border-radius:999px;border:1px solid var(--faint);color:var(--muted);flex-shrink:0;min-width:40px;text-align:center}
 .lk{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line)}
@@ -446,7 +446,7 @@ const K=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2]);};
 const addD=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
 let tipN=0;
-const tip=(t,r)=>{const id='tip-'+(++tipN);return '<button type="button" class="ti'+(r?' r':'')+'" aria-label="도움말" aria-describedby="'+id+'"><svg class="i" aria-hidden="true"><use href="#i-info"/></svg><span class="tt" role="tooltip" id="'+id+'">'+String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</span></button>';};
+const tip=(t,r,nm)=>{const id='tip-'+(++tipN);return '<button type="button" class="ti'+(r?' r':'')+'" aria-label="'+(nm||'도움말')+'" aria-describedby="'+id+'"><svg class="i" aria-hidden="true"><use href="#i-info"/></svg><span class="tt" role="tooltip" id="'+id+'">'+String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</span></button>';};
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DOW='일월화수목금토';
 const uid=()=>Math.random().toString(36).slice(2,10);
@@ -530,8 +530,8 @@ const missedOf=(o,i,openAt)=>{const s=snzKey(i),eff=s&&s>o.at?s:o.at;return eff<
 const missRef=(open,last,now)=>!last?open:addMin(last,3)<now?now:last;
 /* 달력 칩을 놓을 칸: 알릴 날짜(f). 달력은 월~금만 있어서 주말이면 칩 없음(배너·팝업에는 보인다) */
 const chipDay=f=>{const w=P(f).getDay();return w===0||w===6?null:f;};
-/* 칩 대상: 미완료 항목의 모든 발생. 확인했거나 기한이 지난 항목이면 dim (acked는 확인한 것만) */
-function chipOccs(i,today,smart,off){if(i.status==='done')return [];return occsOf(i,smart,off).filter(o=>chipDay(o.f)).map(o=>Object.assign(o,{acked:ackedOcc(i,o),dim:ackedOcc(i,o)||i.due<today}));}
+/* 칩 대상: 미완료 항목의 모든 발생. 확인했거나 기한이 지난 항목이면 dim (acked는 확인한 것만). 반복 시작 전의 지난 칸에는 안 놓는다 */
+function chipOccs(i,today,smart,off){if(i.status==='done')return [];return occsOf(i,smart,off).filter(o=>chipDay(o.f)&&!(i.rec&&o.f<today&&o.f<i.rec.from)).map(o=>Object.assign(o,{acked:ackedOcc(i,o),dim:ackedOcc(i,o)||i.due<today}));}
 /* 칸마다 항목당 칩 하나: 같은 날로 당겨진 여러 알림은 합친다. 기한 칸은 항목 칩(+종 D-n)이 이미 있어 칩을 만들지 않는다. 모두 확인했으면 dim */
 function chipGroups(i,today,smart,off){const g={};chipOccs(i,today,smart,off).forEach(o=>{if(o.f===i.due)return;(g[o.f]=g[o.f]||[]).push(o);});return Object.keys(g).sort().map(f=>{const os=g[f].sort((a,b)=>a.at.localeCompare(b.at));const live=os.filter(o=>!o.dim);return {f,occs:os,dim:!live.length,acked:os.every(o=>o.acked),t:(live[0]||os[0]).t};});}
 /* /remind-core */
@@ -556,7 +556,8 @@ function recLabel(r){if(!r)return '';if(r.f==='d')return '평일 매일';if(r.f=
 function recOccs(r,off,lo,hi,cap){
   const end=r.until&&r.until<hi?r.until:hi,occ=[];
   if(r.f==='m'){const a=P(r.from);for(let y=a.getFullYear(),m=a.getMonth();K(new Date(y,m,1))<=end;m++){const last=new Date(y,m+1,0).getDate(),k=r.nth?nthWd(y,m,r.nth,r.wd):K(new Date(y,m,r.md===-1?last:Math.min(r.md,last)));if(k&&k>=r.from&&k<=end)occ.push(k);}}
-  else for(let d=P(r.from),k=r.from,j=0;k<=end&&j<800;j++,d=addD(d,1),k=K(d)){const w=d.getDay();if(r.f==='d'?w>0&&w<6&&!off(k):r.days.includes(w))occ.push(k);}
+  /* 범위(lo) 앞은 어차피 버리므로 거기서 시작한다. 시작일이 아주 옛날이어도 회차가 잘리지 않게 */
+  else for(let k=r.from>lo?r.from:lo,d=P(k);k<=end;d=addD(d,1),k=K(d)){const w=d.getDay();if(r.f==='d'?w>0&&w<6&&!off(k):r.days.includes(w))occ.push(k);}
   let out=[],last='';
   occ.forEach(o=>{const due=r.f==='d'?o:bizPrev(o,off);if(due===last||due<lo||due>hi)return;last=due;out.push({occ:o,due});});
   if(r.count)out=out.slice(0,r.count);
@@ -564,22 +565,35 @@ function recOccs(r,off,lo,hi,cap){
   const capped=out.length>(cap||REC_CAP);
   return {list:capped?out.slice(0,cap||REC_CAP):out,capped};
 }
-/* 규칙을 묶음(sid)에 적용한다. 미완료·오늘 이후·손으로 옮기지 않은 회차만 날짜를 고치고, 규칙에서 빠진 미완료 미래 회차는 지운다.
-   지난 회차와 완료한 회차는 기록이라 남긴다. 새 회차는 오늘 이후만 만든다(mk로 템플릿 복사).
-   anchor(지금 고치는 항목)의 날짜가 규칙에 없으면 첫 회차 자리로 옮기고, 그 자리에 다른 회차가 있으면 anchor를 지운다(sel이 그 회차). */
+/* 규칙을 묶음(sid)에 적용한다. 진행할 회차(미완료이고 기한이나 원래 날짜가 오늘 이후)이면서 손으로 옮기지 않은 것만 날짜를 고친다.
+   규칙에서 빠진 회차는 빈 회차(blank)만 지운다. 내용이 있는 회차는 sid·occ 그대로 남겨, 쉬는 날을 되돌리면 제자리로 온다.
+   지난 회차와 완료한 회차는 기록이라 남긴다. 새 회차는 오늘 이후만 만든다(mk로 템플릿 복사). 옮긴 회차는 o.ack로 지난 알림을 확인 처리.
+   anchor(지금 고치는 항목)의 날짜가 규칙에 없을 때: 완료·지난 anchor는 옮기지 않고 단일 항목으로 뺀다.
+   진행할 anchor는 첫 회차 자리로 옮긴다. 그 자리 회차가 비었으면 그 회차를 지우고 anchor가 자리를 이어받는다.
+   둘 다 내용이 있으면 anchor를 단일 항목으로 뺀다. anchor가 비었으면 anchor를 지우고 그 회차를 고른다(sel). */
 function applyRule(items,sid,rec,anchor,o){
   const {list}=recOccs(rec,o.off,o.lo,o.hi,o.cap),want={};list.forEach(t=>{want[t.occ]=t;});
-  let sibs=items.filter(i=>i.sid===sid),sel=anchor?anchor.id:null;const drop=new Set();
-  if(anchor&&!want[anchor.occ]&&list.length){const t=list[0].occ,x=sibs.find(s=>s!==anchor&&s.occ===t);if(x){drop.add(anchor);sel=x.id;}else{anchor.occ=t;anchor.rMoved=false;}}
+  let sibs=items.filter(i=>i.sid===sid),sel=anchor?anchor.id:null,solo=null;const drop=new Set();
+  const live=x=>x.status!=='done'&&(x.due>=o.today||x.occ>=o.today);
+  /* 빈 회차: 할 일 · 손으로 안 옮김 · 링크/직접 고른 알림/체크한 하위 항목 없음 · 메모가 없거나 다른 회차와 같은 복사본 */
+  const mc=new Map();sibs.forEach(s=>mc.set(s.memo||'',(mc.get(s.memo||'')||0)+1));
+  const blank=x=>x.status==='todo'&&!x.rMoved&&!(x.links||[]).length&&!(x.rDates||[]).length&&!(x.checklist||[]).some(c=>c.d)&&(!x.memo||mc.get(x.memo)>1);
+  if(anchor&&!want[anchor.occ]){
+    if(!live(anchor))solo=anchor;
+    else if(list.length){const t=list[0].occ,x=sibs.find(s=>s!==anchor&&s.occ===t);
+      if(!x||blank(x)&&!blank(anchor)){if(x)drop.add(x);anchor.occ=t;anchor.rMoved=false;}
+      else if(blank(anchor)){drop.add(anchor);sel=x.id;}
+      else solo=anchor;}}
   const tmpl=anchor&&!drop.has(anchor)?anchor:sibs.slice().sort((a,b)=>a.occ.localeCompare(b.occ)).pop();
-  const have={};sibs.forEach(s=>{if(!drop.has(s))have[s.occ]=s;});
+  const have={};sibs.forEach(s=>{if(!drop.has(s)&&s!==solo)have[s.occ]=s;});
   const add=[];let moved=0;
   list.forEach(t=>{const x=have[t.occ];
-    if(x){if(x===anchor)x.rMoved=false;if((x===anchor||(!x.rMoved&&x.status!=='done'&&x.due>=o.today))&&x.due!==t.due){x.due=t.due;x.rAck='';x.rSnz='';x.rAckT='';x.rSnzT='';moved++;}}
+    if(x){if(!live(x))return;if(x===anchor)x.rMoved=false;if((x===anchor||!x.rMoved)&&x.due!==t.due){x.due=t.due;x.rAck='';x.rSnz='';x.rAckT='';x.rSnzT='';if(o.ack)o.ack(x);moved++;}}
     else if(tmpl&&t.due>=o.today)add.push(o.mk(tmpl,t.occ,t.due));});
-  sibs.forEach(s=>{if(!want[s.occ]&&s!==anchor&&s.status!=='done'&&s.due>=o.today)drop.add(s);});
+  sibs.forEach(s=>{if(!want[s.occ]&&s!==anchor&&live(s)&&blank(s))drop.add(s);});
   const out=items.filter(i=>!drop.has(i)).concat(add);
   out.forEach(i=>{if(i.sid===sid)i.rec=JSON.parse(JSON.stringify(rec));});
+  if(solo){solo.sid='';solo.occ='';solo.rec=null;solo.rMoved=false;}
   return {items:out,added:add.length,removed:[...drop],moved,sel};
 }
 /* /recur-core */
@@ -596,6 +610,8 @@ function normalize(s){
   const idOk=v=>typeof v==='string'&&/^[\w-]{1,40}$/.test(v),str=v=>v==null||typeof v==='object'?'':String(v);
   const arr=(v,f)=>Array.isArray(v)?v.filter(x=>x!=null).map(f).filter(Boolean):[];
   const obj=x=>x&&typeof x==='object'&&!Array.isArray(x),seen={};
+  const customs=Array.isArray(s.customs)?s.customs.filter(c=>obj(c)&&ds(c.date)).map(c=>idOk(c.id)?c:Object.assign({},c,{id:uid()})):[],disabledHol=Array.isArray(s.disabledHol)?s.disabledHol:[];
+  const off=k=>offDay(k,x=>HOLIDAYS[x]&&!disabledHol.includes(x),customs);
   return {items:Array.isArray(s.items)?s.items.filter(i=>obj(i)&&i.id&&ds(i.due)).map(i=>{const o=Object.assign({title:'',start:'',status:'todo',priority:'normal',assignees:[],tags:[],memo:'',checklist:[],links:[],remind:[],rAck:'',rSnz:'',rAckT:'',rSnzT:'',rTime:'',rDates:[],sid:'',occ:'',rec:null,rMoved:false},i);o.id=idOk(o.id)?o.id:uid();o.title=str(o.title);o.memo=str(o.memo);o.start=ds(o.start);if(!['todo','doing','done'].includes(o.status))o.status='todo';if(!['low','normal','high'].includes(o.priority))o.priority='normal';
     o.assignees=arr(o.assignees,x=>typeof x==='object'?'':String(x));o.tags=arr(o.tags,x=>typeof x==='object'?'':String(x));
     o.checklist=arr(o.checklist,c=>obj(c)?Object.assign({},c,{t:str(c.t),d:!!c.d}):null);
@@ -604,8 +620,10 @@ function normalize(s){
     /* 반복: sid·occ·rec 중 하나라도 틀리면 단일 항목. 구버전 HTML의 복제로 같은 sid+occ가 둘이면 뒤의 것을 단일로 */
     o.rec=recNorm(o.rec);o.sid=idOk(o.sid)&&o.rec?o.sid:'';o.occ=o.sid?ds(o.occ):'';if(!o.occ){o.sid='';o.rec=null;}o.rMoved=!!(o.sid&&o.rMoved===true);
     if(o.sid){const k=o.sid+'|'+o.occ;if(seen[k]){o.sid='';o.occ='';o.rec=null;o.rMoved=false;}else seen[k]=1;}
+    /* 구버전 HTML(rMoved 모름)에서 기한을 바꾼 회차: 규칙상 기한과 다르면 손으로 옮긴 것으로 보고 다시 적용해도 안 되돌린다 */
+    if(o.sid&&!o.rMoved&&o.due!==(o.rec.f==='d'?o.occ:bizPrev(o.occ,off)))o.rMoved=true;
     return o;}):[],
-    customs:Array.isArray(s.customs)?s.customs.filter(c=>obj(c)&&ds(c.date)).map(c=>idOk(c.id)?c:Object.assign({},c,{id:uid()})):[],disabledHol:Array.isArray(s.disabledHol)?s.disabledHol:[],
+    customs,disabledHol,
     style:st,wp:wp,tagColors:(s.tagColors&&typeof s.tagColors==='object')?s.tagColors:{}};
 }
 let S=load();
@@ -687,15 +705,17 @@ function rmLines(it){return it.remind.map(n=>{const x=fireOf(it.due,n,S.style.sm
 /* 직접 고른 날짜 목록: 고정 날짜라 당기지 않는다. 쉬는 날이거나 기한 뒤면 한 줄 경고 */
 function rdLines(it){return (it.rDates||[]).map((r,j)=>{const n=dayDiff(it.due,r.d),w=n<0?'기한 뒤':OFF(r.d)?'쉬는 날':'';return '<div class="rdr"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span>'+fmtS(r.d)+(r.t?' '+r.t:'')+' · '+rLab2(n)+(w?' <b>· '+w+'</b>':'')+'</span><button class="ib xs" data-act="rdel" data-i="'+j+'" aria-label="'+esc(fmtS(r.d)+(r.t?' '+r.t:''))+' 알림 삭제"><svg class="i"><use href="#i-x"/></svg></button></div>';}).join('');}
 /* 새 항목: 기본 알림과 기본 시각을 넣고, 만들 때 이미 지난 발생은 확인한 것으로 둔다 (만들자마자 배너가 뜨지 않게) */
-function withPreset(it){it.remind=S.style.remindPreset.slice();it.rTime=S.style.remindTime||'';it.rDates=[];it.rSnz='';it.rSnzT='';it.rAck='';it.rAckT='';ackItem(it,NOW(),S.style.smartRemind,OFF);return it;}
+/* 반복 항목의 기본 알림은 당일만: 기본 프리셋을 회차마다 복사하면 배너·칩이 매일 쌓인다 */
+const REC_REMIND=[0];
+function withPreset(it){it.remind=(it.sid?REC_REMIND:S.style.remindPreset).slice();it.rTime=S.style.remindTime||'';it.rDates=[];it.rSnz='';it.rSnzT='';it.rAck='';it.rAckT='';ackItem(it,NOW(),S.style.smartRemind,OFF);return it;}
 /* ---------- 반복: 회차를 범위 끝까지 미리 항목으로 만든다 (REMINDER_PLAN §14) ---------- */
 const sibsOf=it=>it&&it.sid?S.items.filter(i=>i.sid===it.sid).sort((a,b)=>a.occ.localeCompare(b.occ)):[];
 /* 새 회차: 템플릿의 제목·분류·담당·중요도·메모·체크리스트(해제)·알림을 복사. 문서 링크와 직접 고른 알림 날짜는 복사하지 않는다 */
 function mkOcc(t,occ,due){const n={id:uid(),title:t.title,due,start:'',status:'todo',priority:t.priority,assignees:t.assignees.slice(),tags:t.tags.slice(),memo:t.memo,checklist:t.checklist.map(c=>({t:c.t,d:false})),links:[],remind:t.remind.slice(),rTime:t.rTime||'',rDates:[],rAck:'',rSnz:'',rAckT:'',rSnzT:'',sid:t.sid,occ,rec:null,rMoved:false};ackItem(n,NOW(),S.style.smartRemind,OFF);return n;}
-function runRule(sid,rec,anchor){syncToday();const r=applyRule(S.items,sid,rec,anchor,{off:OFF,lo:RMIN,hi:RMAX,today:TODAY,mk:mkOcc,cap:REC_CAP});r.removed.forEach(i=>(i.links||[]).forEach(l=>{if(l.h)delH(l.id);}));S.items=r.items;return r;}
+function runRule(sid,rec,anchor){syncToday();const r=applyRule(S.items,sid,rec,anchor,{off:OFF,lo:RMIN,hi:RMAX,today:TODAY,mk:mkOcc,cap:REC_CAP,ack:x=>ackItem(x,NOW(),S.style.smartRemind,OFF)});r.removed.forEach(i=>(i.links||[]).forEach(l=>{if(l.h)delH(l.id);}));S.items=r.items;return r;}
 const recList=rec=>recOccs(rec,OFF,RMIN,RMAX,REC_CAP);
-/* 쉬는 날이 바뀌면(공휴일 켜고 끄기, 지정일 칠하기) 모든 묶음에 다시 적용. 지난·완료·손으로 옮긴 회차는 그대로 */
-function recAll(){const seen={};let n=0;S.items.slice().forEach(i=>{if(!i.sid||seen[i.sid])return;seen[i.sid]=1;const r=runRule(i.sid,sibsOf(i).pop().rec,null);n+=r.moved+r.added+r.removed.length;});if(n)setTimeout(()=>toast('반복 회차 '+n+'개 날짜 조정'),0);}
+/* 쉬는 날이 바뀌면(공휴일 켜고 끄기, 지정일 칠하기) 모든 묶음에 다시 적용. 지난·완료·손으로 옮긴 회차는 그대로, 내용 있는 회차는 안 지움 */
+function recAll(){const seen=new Set();let n=0;S.items.slice().forEach(i=>{if(!i.sid||seen.has(i.sid))return;seen.add(i.sid);const r=runRule(i.sid,sibsOf(i).pop().rec,null);n+=r.moved+r.added+r.removed.length;});if(n)setTimeout(()=>toast('반복 회차 '+n+'개 날짜 조정'),0);}
 /* 이 회차부터 새 묶음으로 나눈다. 앞 회차들은 이 회차 전날까지로 끝낸다. 새 sid를 돌려준다 */
 function recSplit(it){
   const sb=sibsOf(it);if(!sb.some(s=>s.occ<it.occ))return it.sid;
@@ -720,10 +740,12 @@ function rdInit(it){
   let c=r.count;if(c)c=Math.max(1,c-recOccs(Object.assign({},r,{skip:[]}),OFF,RMIN,RMAX,REC_CAP).list.filter(x=>x.occ<base).length);
   return {id:it.id,rec:Object.assign({},r),end:c?'count':r.until?'until':'none',count:c||10,until:r.until||''};
 }
-function rdRec(d,it){if(!d||!d.rec)return null;return recNorm(Object.assign({},d.rec,{from:it.occ||it.due,until:d.end==='until'?d.until:'',count:d.end==='count'?d.count:0,skip:it.rec?it.rec.skip.slice():[]}));}
+/* 끝 횟수·날짜가 틀리면 null (적용 막음). 표시값과 적용값이 어긋나지 않게 */
+const rdEndErr=(d,it)=>d.end==='count'&&!(Number.isInteger(d.count)&&d.count>=1&&d.count<=REC_CAP)?'횟수는 1–'+REC_CAP:d.end==='until'&&!(dOk(d.until)&&d.until>=(it.occ||it.due)&&d.until<=RMAX)?'끝 날짜 확인 ('+fmtS(it.occ||it.due)+' – '+fmtS(RMAX)+')':'';
+function rdRec(d,it){if(!d||!d.rec||rdEndErr(d,it))return null;return recNorm(Object.assign({},d.rec,{from:it.occ||it.due,until:d.end==='until'?d.until:'',count:d.end==='count'?d.count:0,skip:it.rec?it.rec.skip.slice():[]}));}
 /* 초안 요약 / 회차 요약 한 줄 */
 function recSum(it,d){
-  if(d){const r=rdRec(d,it);if(!d.rec)return it.sid?'반복 끝 · 이후 '+recLater(it).length+'회 삭제':'';if(!r)return '요일을 고르세요';const n=recList(r).list.filter(t=>t.due>=TODAY||t.occ===(it.occ||it.due)).length;return recLabel(r)+' · '+(n?n+'회':'회차 없음')+(r.until?' · '+fmtS(r.until)+'까지':'');}
+  if(d){const r=rdRec(d,it);if(!d.rec)return it.sid?'반복 끝 · 이후 '+recLater(it).length+'회 삭제':'';if(!r)return rdEndErr(d,it)||'요일을 고르세요';const n=recList(r).list.filter(t=>t.due>=TODAY||t.occ===(it.occ||it.due)).length;return recLabel(r)+' · '+(n?n+'회':'회차 없음')+(r.until?' · '+fmtS(r.until)+'까지':'');}
   if(!it.sid)return '';const sb=sibsOf(it);return recLabel(it.rec)+' · '+sb.length+'회 중 '+(sb.indexOf(it)+1)+'번째';
 }
 /* 옮겨진 회차: 원래 날짜(occ) → 실제 기한 */
@@ -861,12 +883,12 @@ function renderDetail(){
   let h='<div class="dh"><b>항목</b><span class="meta">'+fmtD(it.due)+'</span><button class="ib" data-act="closed" aria-label="닫기"><svg class="i"><use href="#i-x"/></svg></button></div><div class="db">';
   h+='<input class="ttl" id="d-title" data-f="title" value="'+esc(it.title)+'" aria-label="제목">';
   h+='<div><div class="fl">상태</div>'+seg('status',it.status,[['todo','할 일'],['doing','진행 중'],['done','완료']])+'</div>';
-  h+='<div><div class="fl">중요도 '+tip('높음으로 두면 달력 칸에 항상 표시돼요')+'</div>'+seg('priority',it.priority,[['low','낮음'],['normal','보통'],['high','높음','ph']])+'</div>';
+  h+='<div><div class="fl">중요도 '+tip('높음으로 두면 달력 칸에 항상 표시돼요',0,'중요도 도움말')+'</div>'+seg('priority',it.priority,[['low','낮음'],['normal','보통'],['high','높음','ph']])+'</div>';
   h+='<div class="row2"><div><div class="fl">시작일</div><input class="fi" type="date" id="d-start" data-f="start" min="'+RMIN+'" max="'+RMAX+'" value="'+esc(it.start)+'"></div>';
   h+='<div><div class="fl">기한 <span class="dday" id="d-dday" style="color:'+(isLate(it)?'var(--over)':'var(--fg)')+'">'+ddayTxt(it.due)+'</span></div><input class="fi" type="date" id="d-due" data-f="due" min="'+RMIN+'" max="'+RMAX+'" value="'+esc(it.due)+'"></div></div>';
   h+='<div class="warnline" id="d-warn">'+(wk(it.due)?'주말은 달력에 안 보여요':'')+'</div>';
   {const opts=rmdNorm([7,3,1,0].concat(S.style.remindPreset,it.remind));
-   h+='<div><div class="fl">알림 '+tip('기한 며칠 전에 알려줘요 (달력일)\n쉬는 날이면 앞 평일로\n+날짜는 고른 날 그대로')+'</div><div class="seg" role="group" aria-label="미리알림">'+opts.map(n=>{const on=it.remind.includes(n);return '<button data-act="rmt" data-v="'+n+'" class="'+(on?'on':'')+'" aria-pressed="'+on+'">'+rLabel(n)+'</button>';}).join('')+'<input class="fi" type="number" id="d-rmc" min="0" max="60" placeholder="일 전" aria-label="알림 직접 추가 (며칠 전, Enter)"><button class="rplus" data-act="rmcal" aria-haspopup="dialog" aria-expanded="'+!!ui.mc+'" aria-label="알림 날짜 고르기"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>날짜</button></div><div class="rml" id="d-rml">'+rmLines(it)+'</div><div class="rml" id="d-rdl">'+rdLines(it)+'</div><label class="rtm">시각 <input class="fi" type="time" id="d-rtime" data-f="rTime" value="'+esc(it.rTime||'')+'" aria-label="알림 시각 (비우면 종일)"><span>'+(it.rTime?'':'종일')+'</span></label></div>';}
+   h+='<div><div class="fl">알림 '+tip('기한 며칠 전에 알려줘요 (달력일)\n쉬는 날이면 앞 평일로\n+날짜는 고른 날 그대로',0,'알림 도움말')+'</div><div class="seg" role="group" aria-label="미리알림">'+opts.map(n=>{const on=it.remind.includes(n);return '<button data-act="rmt" data-v="'+n+'" class="'+(on?'on':'')+'" aria-pressed="'+on+'">'+rLabel(n)+'</button>';}).join('')+'<input class="fi" type="number" id="d-rmc" min="0" max="60" placeholder="일 전" aria-label="알림 직접 추가 (며칠 전, Enter)"><button class="rplus" data-act="rmcal" aria-haspopup="dialog" aria-expanded="'+!!ui.mc+'" aria-label="알림 날짜 고르기"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>날짜</button></div><div class="rml" id="d-rml">'+rmLines(it)+'</div><div class="rml" id="d-rdl">'+rdLines(it)+'</div><label class="rtm">시각 <input class="fi" type="time" id="d-rtime" data-f="rTime" value="'+esc(it.rTime||'')+'" aria-label="알림 시각 (비우면 종일)"><span>'+(it.rTime?'':'종일')+'</span></label></div>';}
   h+=recHTML(it);
   h+='<div><div class="fl">담당자</div><input class="fi" id="d-who" data-f="assignees" value="'+esc(it.assignees.map(a=>'@'+a).join(' '))+'" placeholder="@나 @김과장"></div>';
   h+='<div><div class="fl">분류 (해시태그)</div><input class="fi" id="d-tags" data-f="tags" value="'+esc(it.tags.map(a=>'#'+a).join(' '))+'" placeholder="#보고 #예산"></div>';
@@ -882,8 +904,9 @@ function renderDetail(){
   h+='<div><div class="fl">체크리스트 <span>'+(it.checklist.length?dn+'/'+it.checklist.length:'')+'</span></div>';
   it.checklist.forEach((c,i)=>{h+='<div class="ck'+(c.d?' dn':'')+'"><input type="checkbox" id="ck-'+i+'" data-ck="'+i+'"'+(c.d?' checked':'')+' aria-label="완료"><input type="text" id="ckt-'+i+'" data-f="ckt" data-i="'+i+'" value="'+esc(c.t)+'"><button class="ib xs" data-act="ckdel" data-i="'+i+'" aria-label="항목 삭제"><svg class="i"><use href="#i-x"/></svg></button></div>';});
   h+='<input class="fi" id="ck-new" placeholder="하위 항목"></div>';
-  h+='</div><div class="dfoot"><button class="btn" data-act="dup">복제</button><span class="grow"></span>';
-  h+=ui.arm==='del'?'<button class="btn" data-act="disarm">취소</button>'+(it.sid?'<button class="btn danger arm" data-act="del">이 회차만</button><button class="btn danger arm" data-act="delall">이후 모두</button>':'<button class="btn danger arm" data-act="del">삭제 확인</button>'):'<button class="btn danger" data-act="armdel">삭제</button>';
+  /* 삭제 확인 중에는 복제를 숨겨 버튼 셋이 한 줄에 남게 */
+  h+='</div><div class="dfoot">'+(ui.arm==='del'?'':'<button class="btn" data-act="dup">복제</button>')+'<span class="grow"></span>';
+  h+=ui.arm==='del'?'<button class="btn" data-act="disarm">취소</button>'+(it.sid?'<button class="btn danger arm" data-act="del" aria-label="이 회차만 삭제">이 회차만</button><button class="btn danger arm" data-act="delall" aria-label="이후 모두 삭제">이후 모두</button>':'<button class="btn danger arm" data-act="del">삭제 확인</button>'):'<button class="btn danger" data-act="armdel">삭제</button>';
   h+='</div>';
   /* 같은 항목을 다시 그릴 때 스크롤 유지 (알림 토글·날짜 추가 때 패널이 위로 튀지 않게) */
   const ob=el.querySelector('.db'),keep=ob&&ui.dSel===it.id?ob.scrollTop:0;ui.dSel=it.id;
@@ -894,7 +917,7 @@ function recHTML(it){
   if(ui.rd&&ui.rd.id!==it.id)ui.rd=null;
   const d=ui.rd,cur=d?d.rec:it.rec,base=it.occ||it.due,bd=P(base),wd=bd.getDay();
   const b=(act,v,l,on,lab)=>'<button data-act="'+act+'" data-v="'+v+'" class="'+(on?'on':'')+'" aria-pressed="'+on+'"'+(lab?' aria-label="'+lab+'"':'')+'>'+l+'</button>';
-  let h='<div><div class="fl">반복 '+tip('6월 말까지 미리 만들어요\n쉬는 날이면 앞 평일로\n지운 회차는 다시 안 생겨요')+'</div>';
+  let h='<div><div class="fl">반복 '+tip('6월 말까지 미리 만들어요\n쉬는 날이면 앞 평일로\n지운 회차는 다시 안 생겨요',0,'반복 도움말')+'</div>';
   h+='<div class="seg" role="group" aria-label="반복">'+[['','안 함'],['d','매일'],['w','매주'],['m','매월']].map(([v,l])=>b('rkind',v,l,(cur?cur.f:'')===v,v==='d'?'평일 매일':'')).join('')+'</div>';
   if(cur&&cur.f==='w')h+='<div class="seg rsub" role="group" aria-label="요일">'+[1,2,3,4,5].map(n=>b('rday',n,WDK[n],cur.days.includes(n))).join('')+'</div>';
   if(cur&&cur.f==='m'){
@@ -908,16 +931,21 @@ function recHTML(it){
   if(cur){
     const dd=d||rdInit(it);
     h+='<div class="seg rsub" role="group" aria-label="끝"><span class="rlab">끝</span>'+[['none','없음'],['count','횟수'],['until','날짜']].map(([v,l])=>b('rend',v,l,dd.end===v,'끝: '+l)).join('');
-    if(dd.end==='count')h+='<input class="fi" type="number" id="d-rcnt" min="1" max="'+REC_CAP+'" value="'+dd.count+'" aria-label="반복 횟수">';
+    if(dd.end==='count')h+='<input class="fi" type="number" id="d-rcnt" min="1" max="'+REC_CAP+'" value="'+(isNaN(dd.count)?'':dd.count)+'" aria-label="반복 횟수">';
     if(dd.end==='until')h+='<input class="fi" type="date" id="d-runtil" min="'+base+'" max="'+RMAX+'" value="'+esc(dd.until)+'" aria-label="반복 끝 날짜">';
     h+='</div>';
   }
-  const sm=recSum(it,d),ol=occLine(it);
-  h+='<div class="rml" id="d-rsum">'+(sm?'<div>'+esc(sm)+'</div>':'')+(ol?'<div>'+esc(ol)+'</div>':'')+'</div>';
+  h+='<div class="rml" id="d-rsum">'+rsumHTML(it,d)+'</div><div id="d-ract">'+ractHTML(it,d)+'</div>';
+  return h+'</div>';
+}
+/* 요약 줄(끝 값이 틀리면 .err) · 옮겨진 회차 줄 */
+function rsumHTML(it,d){const sm=recSum(it,d),ol=occLine(it),bad=d&&d.rec&&rdEndErr(d,it);return (sm?'<div'+(bad?' class="err"':'')+'>'+esc(sm)+'</div>':'')+(ol?'<div>'+esc(ol)+'</div>':'');}
+/* 적용 버튼 줄: 횟수·날짜 입력 중에는 이 줄만 다시 그려 캐럿을 지킨다 */
+function ractHTML(it,d){let h='';
   if(d){const r=rdRec(d,it),ok=!d.rec||r&&recList(r).list.length;
     h+='<div class="form rsub"><button class="btn" data-act="rcancel">취소</button>'+(!ok?'':it.sid?'<button class="btn danger arm" data-act="rapply">'+(d.rec?'이후 모두 바꾸기':'반복 끝내기')+'</button>':d.rec?'<button class="btn pri" data-act="rapply">반복 만들기</button>':'')+'</div>';}
-  else if(it.sid&&recLater(it).length)h+='<div class="form rsub">'+(ui.arm==='rcopy'?'<button class="btn" data-act="disarm">취소</button><button class="btn danger arm" data-act="rcopy">이후 '+recLater(it).length+'회에 적용</button>':'<button class="btn" data-act="armrcopy">이후 모두에 적용</button> '+tip('제목·메모·분류·담당·중요도\n알림·체크리스트를 복사해요',1))+'</div>';
-  return h+'</div>';
+  else if(it.sid&&recLater(it).length)h+='<div class="form rsub">'+(ui.arm==='rcopy'?'<button class="btn" data-act="disarm">취소</button><button class="btn danger arm" data-act="rcopy">이후 '+recLater(it).length+'회에 적용</button>':'<button class="btn" data-act="armrcopy">이후 모두에 적용</button> '+tip('제목·메모·분류·담당·중요도\n알림·체크리스트를 복사해요',1,'이후 모두에 적용 도움말'))+'</div>';
+  return h;
 }
 function renderAll(){renderSide();renderMain();renderDetail();renderPop();}
 
@@ -942,6 +970,9 @@ function keepFocus(fn){return function(){
   if(key&&!document.contains(a)&&refocus(key)&&sel){try{document.activeElement.setSelectionRange(sel[0],sel[1]);}catch(e){}}
   return r;
 };}
+/* 확인 버튼이 사라질 때 포커스를 둘 곳: arm·초안을 풀면 원래 트리거로 */
+const DF={del:'[data-act="armdel"]',rcopy:'[data-act="armrcopy"]',rd:'[data-act="rkind"][aria-pressed="true"]'};
+function dFocus(sel){const n=sel&&document.querySelector('#detail '+sel);if(focusable(n))n.focus({preventScroll:true});}
 renderMain=keepFocus(renderMain);renderSide=keepFocus(renderSide);renderDetail=keepFocus(renderDetail);
 
 /* ---------- quick add ---------- */
@@ -956,6 +987,8 @@ function parseQuick(text,base){
   /* 반복 토큰 ~매일 ~매주금 ~매주월수 ~매월15 ~매월말 ~매월둘째금 ~매월마지막금. 날짜 정규식이 '15일'을 먹지 않게 먼저 뺀다 */
   let rq=null,r;
   if((r=s.match(/ ~(매일|평일|매주[월화수목금]*|매월(?:말일?|(?:첫째|둘째|셋째|넷째|마지막)[월화수목금]|\d{1,2}일?)?)(?= )/))){rq=r[1];s=s.replace(r[0],' ');}
+  /* 남은 '~매…' 토큰(틀린 형식·'~ 매주금'·두 번째 반복)은 제목에 넣지 않고 오류로 */
+  const badRq=/ ~ ?매/.test(s);
   const mk=(y,m,d)=>{const dt=new Date(y,m-1,d);return dt.getMonth()===m-1?K(dt):null;};
   if((r=s.match(/ (\d{4})[-.\/](\d{1,2})[-.\/](\d{1,2})(?= )/))){date=mk(+r[1],+r[2],+r[3]);s=s.replace(r[0],' ');}
   else if((r=s.match(/ (\d{1,2})월 ?(\d{1,2})일(?= )/))){date=mk(inferY(+r[1]),+r[1],+r[2]);s=s.replace(r[0],' ');}
@@ -966,6 +999,7 @@ function parseQuick(text,base){
   if(rq){const bd=P(dt),w=bd.getDay(),wd=w>0&&w<6?w:w===6?5:1,x=rq.slice(2),n=x.match(/^(첫째|둘째|셋째|넷째|마지막)(.)$/),dn=x.match(/^(\d{1,2})/);
     rec=rq==='매일'||rq==='평일'?{f:'d'}:rq.startsWith('매주')?{f:'w',days:x?[...x].map(c=>WDK.indexOf(c)):[wd]}:n?{f:'m',nth:n[1]==='마지막'?-1:NTH.indexOf(n[1]),wd:WDK.indexOf(n[2])}:/^말/.test(x)?{f:'m',md:-1}:{f:'m',md:dn?+dn[1]:bd.getDate()};
     rec=recNorm(Object.assign(rec,{from:dt,until:'',count:0,skip:[]}));if(!rec)rec=false;}
+  if(badRq)rec=false;
   return {title:s.trim().replace(/\s+/g,' '),date:dt,tags,who:who.length?who:['나'],pr,explicit:!!date,rec};
 }
 function defaultDay(){
@@ -1488,18 +1522,20 @@ document.addEventListener('click',e=>{
      else if(a==='rmon'&&d.rec){delete d.rec.md;delete d.rec.nth;delete d.rec.wd;if(v==='md')d.rec.md=bd.getDate();else if(v==='last')d.rec.md=-1;else{d.rec.wd=wd;d.rec.nth=v==='lastwd'?-1:Math.ceil(bd.getDate()/7);}}
      else if(a==='rend'){d.end=v;if(v==='until'&&!d.until){const u=K(new Date(bd.getFullYear(),bd.getMonth()+3,0));d.until=u>RMAX?RMAX:u;}}
      ui.arm=null;renderDetail();}break;
-   case 'rcancel':ui.rd=null;renderDetail();break;
+   case 'rcancel':ui.rd=null;renderDetail();dFocus(DF.rd);break;
    case 'rapply':if(it&&ui.rd){
      const d=ui.rd,rec=rdRec(d,it);if(d.rec&&!rec)break;ui.rd=null;let msg;
-     if(!it.sid){if(!rec)break;it.sid=uid();it.occ=it.due;it.rMoved=false;const r=runRule(it.sid,rec,it);if(r.sel)ui.sel=r.sel;msg='반복 '+sibsOf(it).length+'회 만듦';}
+     if(!it.sid){if(!rec)break;const sid=uid();it.sid=sid;it.occ=it.due;it.rMoved=false;
+       if(S.style.remindPreset.length&&it.remind.join()===S.style.remindPreset.join()){it.remind=REC_REMIND.slice();it.rAck='';it.rAckT='';ackItem(it,NOW(),S.style.smartRemind,OFF);}
+       const r=runRule(sid,rec,it);if(r.sel)ui.sel=r.sel;msg='반복 '+S.items.filter(i=>i.sid===sid).length+'회 만듦';}
      else if(!rec){const n=recCut(it,true);msg=n?'반복 끝 · 이후 '+n+'회 삭제':'반복 끝';}
-     else{it.sid=recSplit(it);const r=runRule(it.sid,rec,it);if(r.sel)ui.sel=r.sel;const x=S.items.find(i=>i.id===ui.sel);msg='이후 '+(x?sibsOf(x).filter(s=>s.occ>=x.occ).length:0)+'회 바꿈';}
+     else{const ns=recSplit(it);it.sid=ns;const r=runRule(ns,rec,it);if(r.sel)ui.sel=r.sel;msg='이후 '+S.items.filter(i=>i.sid===ns).length+'회 바꿈';}
      delete it.ex;save();openItem(S.items.some(i=>i.id===ui.sel)?ui.sel:it.id);toast(msg);}break;
-   case 'armrcopy':ui.arm='rcopy';renderDetail();break;
-   case 'rcopy':if(it){const n=recCopy(it);ui.arm=null;save();renderAll();toast('이후 '+n+'회에 적용');}break;
+   case 'armrcopy':ui.arm='rcopy';renderDetail();dFocus('[data-act="disarm"]');break;
+   case 'rcopy':if(it){const n=recCopy(it);ui.arm=null;save();renderAll();dFocus(DF.rcopy);toast('이후 '+n+'회에 적용');}break;
    case 'delall':if(it&&it.sid){const dd=it.due,n=recCut(it,false);ui.sel=null;ui.arm=null;ui.detailRet=null;save();renderAll();toast('이 회차와 이후 '+n+'회 삭제');refocus('#grid .cell[data-day="'+dd+'"]');}break;
-   case 'armdel':ui.arm='del';renderDetail();break;
-   case 'disarm':ui.arm=null;if(ui.modal)renderModal();else renderDetail();break;
+   case 'armdel':ui.arm='del';renderDetail();dFocus('[data-act="disarm"]');break;
+   case 'disarm':{const was=ui.arm;ui.arm=null;if(ui.modal)renderModal();else{renderDetail();dFocus(DF[was]);}break;}
    case 'del':if(it){(it.links||[]).forEach(l=>{if(l.h)delH(l.id);});if(it.sid)recSkip(it);}const dd=it&&it.due,wasRec=it&&it.sid;S.items=S.items.filter(i=>i.id!==ui.sel);ui.sel=null;ui.arm=null;ui.detailRet=null;save();renderAll();toast(wasRec?'이 회차만 삭제':'삭제했어요');if(dd)refocus('#grid .cell[data-day="'+dd+'"]');break;
    case 'stab':ui.stab=t.dataset.v;ui.arm=null;renderModal();break;
    case 'cadd':{const d=$('c-date').value,n=$('c-name').value.trim(),er=$('c-err');
@@ -1538,9 +1574,9 @@ let rT;const soon=()=>{clearTimeout(rT);rT=setTimeout(()=>{renderMain();renderSi
 $('detail').addEventListener('input',e=>{
   const t=e.target,it=S.items.find(i=>i.id===ui.sel);if(!it)return;
   if(t.id==='d-rcnt'||t.id==='d-runtil'){
-    const fresh=!ui.rd||ui.rd.id!==it.id;if(fresh)ui.rd=rdInit(it);
-    if(t.id==='d-rcnt'){const v=+t.value;if(Number.isInteger(v)&&v>=1&&v<=REC_CAP)ui.rd.count=v;}else ui.rd.until=dOk(t.value)&&t.value<=RMAX?t.value:'';
-    if(fresh)renderDetail();else $('d-rsum').innerHTML='<div>'+esc(recSum(it,ui.rd))+'</div>';return;
+    if(!ui.rd||ui.rd.id!==it.id)ui.rd=rdInit(it);
+    if(t.id==='d-rcnt')ui.rd.count=t.value===''?NaN:+t.value;else ui.rd.until=t.value;
+    $('d-rsum').innerHTML=rsumHTML(it,ui.rd);$('d-ract').innerHTML=ractHTML(it,ui.rd);return;
   }
   const f=t.dataset.f;if(!f)return;delete it.ex;
   if(f==='title'||f==='memo')it[f]=t.value;
@@ -1600,7 +1636,7 @@ $('modal').addEventListener('change',e=>{
   save();renderMain();renderSide();renderDetail();
 });
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){const ti=[...document.querySelectorAll('.ti')].find(x=>!x.classList.contains('tt-off')&&(x===document.activeElement&&x.matches(':focus-visible')||x.matches(':hover')));if(ti){e.preventDefault();e.stopPropagation();ti.classList.add('tt-off');return;}}
+  if(e.key==='Escape'){const ti=[...document.querySelectorAll('.ti')].find(x=>!x.classList.contains('tt-off')&&!x.classList.contains('tt-esc')&&(x===document.activeElement&&x.matches(':focus-visible')||x.matches(':hover')));if(ti){e.preventDefault();e.stopPropagation();ti.classList.add('tt-esc');return;}}
   if(e.key==='Escape'){
     if(ui.mc){e.preventDefault();closeMcal(true);return;}
     if(ui.popFor){e.preventDefault();hidePop();return;}
@@ -1609,6 +1645,8 @@ document.addEventListener('keydown',e=>{
   /* 모달이 열려 있어도 시각 알림 팝업은 Tab 순환에 넣는다 */
   if(ui.modal&&e.key==='Tab'){const Q='button,a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])',f=[...$('rpu').querySelectorAll(Q),...$('modal').querySelectorAll(Q)].filter(x=>!x.disabled&&x.offsetParent!==null);if(f.length){const a=f[0],z=f[f.length-1];if(e.shiftKey&&(document.activeElement===a||!($('modal').contains(document.activeElement)||$('rpu').contains(document.activeElement)))){e.preventDefault();z.focus();}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus();}}return;}
   if(!ui.modal&&e.target.classList&&e.target.classList.contains('cell')){const d=e.target.dataset.day;if(e.key==='Enter'||e.key===' '){e.preventDefault();ui.selDay=d;openModal('day');return;}const mv={ArrowLeft:-1,ArrowRight:1,ArrowUp:-5,ArrowDown:5}[e.key];if(mv){e.preventDefault();const cs=[...$('grid').querySelectorAll('.cell')],i=cs.indexOf(e.target)+mv;if(cs[i]){e.target.tabIndex=-1;cs[i].tabIndex=0;ui.fk=cs[i].dataset.day;cs[i].focus();}return;}if(e.key==='PageUp'){e.preventDefault();go(-1);return;}if(e.key==='PageDown'){e.preventDefault();go(1);return;}}
+  /* 상세 패널의 삭제·복사 확인이나 반복 초안이 열려 있으면 Esc는 그것만 푼다 */
+  if(e.key==='Escape'&&!ui.modal&&ui.sel&&(ui.arm||ui.rd)){e.preventDefault();const f=ui.rd?DF.rd:DF[ui.arm];ui.arm=null;ui.rd=null;renderDetail();dFocus(f);return;}
   if(e.key==='Escape'){if(ui.modal)closeModal();else if(ui.sel)closeDetail();else $('app').classList.remove('side-open');return;}
   const tag=(e.target.tagName||'').toLowerCase();if(tag==='input'||tag==='textarea'||tag==='select'||ui.modal)return;
   if(e.altKey&&e.key==='ArrowLeft'){e.preventDefault();go(-1);}if(e.altKey&&e.key==='ArrowRight'){e.preventDefault();go(1);}
@@ -1634,6 +1672,7 @@ function placeTt(ti){
   const t=ti&&ti.isConnected&&ti.querySelector('.tt');if(!t)return;
   const r=ti.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight,sc=ti.closest('.db,.mb');
   if(sc){const q=sc.getBoundingClientRect();if(r.bottom<=q.top||r.top>=q.bottom){ti.classList.add('tt-off');return;}}
+  ti.classList.remove('tt-off');
   let top=r.top-h-10;if(top<8){const d=r.bottom+10;top=d+h<=innerHeight-8||innerHeight-r.bottom>r.top?Math.max(8,Math.min(d,innerHeight-h-8)):8;}
   const x=ti.classList.contains('r')?r.right+8-w:r.left-8;
   t.style.left=Math.max(8,Math.min(x,innerWidth-w-8))+'px';t.style.top=top+'px';ui.ttFor=ti;
@@ -1641,7 +1680,7 @@ function placeTt(ti){
 const ttShow=e=>{const ti=e.target.closest&&e.target.closest('.ti');if(ti)placeTt(ti);};
 ['mouseover','focusin','click'].forEach(n=>document.addEventListener(n,ttShow));
 addEventListener('scroll',()=>placeTt(ui.ttFor),true);addEventListener('resize',()=>placeTt(ui.ttFor));
-const ttOn=e=>{const ti=e.target.closest&&e.target.closest('.ti');if(ti&&!(e.relatedTarget&&ti.contains(e.relatedTarget)))ti.classList.remove('tt-off');};
+const ttOn=e=>{const ti=e.target.closest&&e.target.closest('.ti');if(ti&&!(e.relatedTarget&&ti.contains(e.relatedTarget)))ti.classList.remove('tt-off','tt-esc');};
 document.addEventListener('focusout',ttOn);document.addEventListener('mouseout',ttOn);
 document.addEventListener('mouseover',e=>{const c=e.target.closest&&e.target.closest('.cell[data-day]');ui.hoverDay=c?c.dataset.day:null;});
 const clearDrop=()=>document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'));
