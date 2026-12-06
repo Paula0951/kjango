@@ -9,7 +9,7 @@ const code = [
   pick(/const pad=[^\n]*\n/), pick(/const K=[^\n]*\n/), pick(/const P=[^\n]*\n/), pick(/const addD=[^\n]*\n/),
   pick(/const HOLIDAYS=\{[\s\S]*?\};/),
   pick(/\/\* remind-core[\s\S]*?\/\* \/remind-core \*\//),
-  'return {HOLIDAYS,rmdNorm,rLabel,offDay,fireOf,nextWork,alertOf,ackKey,ackItem,occsOf,rdNorm,tmOk,addMin,missedOf,chipDay,chipOccs,chipGroups};',
+  'return {HOLIDAYS,rmdNorm,rLabel,offDay,fireOf,nextWork,alertOf,ackKey,ackItem,occsOf,rdNorm,tmOk,addMin,missedOf,missRef,chipDay,chipOccs,chipGroups};',
 ].join('\n');
 const C = new Function(code)();
 
@@ -145,5 +145,16 @@ const gr = it2({ due: '2026-11-16', remind: [7, 3, 1, 0], rTime: '09:00', rDates
 eq(C.chipGroups(gr, '2026-11-13', true, OFF).map(g => [g.f, g.occs.length, g.t, g.dim]), [['2026-11-09', 1, '09:00', false], ['2026-11-12', 1, '', false], ['2026-11-13', 2, '09:00', false]], '칩 묶음: 금요일 3·1일 전 합침, 당일(기한 칸) 제외');
 C.ackItem(gr, '2026-11-13 10:00', true, OFF);
 eq(C.chipGroups(gr, '2026-11-13', true, OFF).map(g => g.dim), [true, true, true], '모두 확인하면 dim');
+
+// 없는 날짜(2/30)는 직접 날짜로 통과 못 함
+eq(C.rdNorm([{ d: '2026-02-30' }, { d: '2026-11-13', t: '' }, { d: '2026-13-01' }]).map(r => r.d), ['2026-11-13'], 'rdNorm: 없는 날짜 제외');
+// 절전 복귀: 마지막 tick 이 3분 넘게 비면 그 사이 알림은 놓친 것, 정상 tick 이면 새 알림
+eq(C.missRef('2026-11-13 09:00', null, '2026-11-13 09:00'), '2026-11-13 09:00', 'tick 없으면 연 시점');
+eq(C.missedOf(o9, cdt, C.missRef('2026-11-13 09:00', '2026-11-13 14:29', '2026-11-13 14:30')), false, '정상 tick: 14:30 알림은 새 알림');
+eq(C.missedOf(o9, cdt, C.missRef('2026-11-13 09:00', '2026-11-13 13:00', '2026-11-13 16:00')), true, '절전 복귀: 14:30 알림은 놓친 알림');
+eq(C.missedOf(o9, cdt, C.missRef('2026-11-13 09:00', '2026-11-13 14:27', '2026-11-13 14:30')), false, '3분 이내 간격은 정상');
+// 확인함 / 기한 지남 구분
+eq(C.chipOccs(ch, '2026-11-17', true, OFF).map(o => o.acked), [false, false, true], '기한 지난 미확인은 acked 아님');
+eq(C.chipGroups(ch, '2026-11-17', true, OFF).map(g => [g.dim, g.acked]), [[true, true], [true, false]], '묶음: 지연 미확인 dim·acked 아님');
 
 console.log('✓ remind-test ' + n + '개 통과');

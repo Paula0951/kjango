@@ -380,6 +380,74 @@ const LEGACY = JSON.stringify({
       check(q && q.rTime === '09:30', '새 항목 기본 시각 ' + (q && q.rTime));
       await ctx.close();
     }
+    // 백업 JSON 방어: 속성에 넣는 id 는 안전한 값으로 교체, 타입이 틀린 필드에도 앱이 멈추지 않는다
+    {
+      const evil = '"><img src=x onerror="window.__x=1">';
+      const bad = [item({ id: evil, title: 11, tags: 'abc', assignees: 5, checklist: 'x', links: [{ id: evil, name: 'a.pdf', path: '', h: true }, 7, null], rDates: [{ d: '2026-02-30', t: '' }] }), item({ id: 'r9', due: 20261113 }), item({ id: 'r8', due: '2026-11-18' })];
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(bad));
+      await page.waitForTimeout(100);
+      check(await page.evaluate(() => window.__x) === undefined, 'XSS 실행됨');
+      const st = await page.evaluate(() => JSON.parse(localStorage.getItem('weekday-cal-v1') || '{"items":[]}'));
+      check(await page.locator('.rchip').count() > 0, '잘못된 타입 백업에서 앱이 멈춤');
+      await page.locator('.chip').first().click(); await page.waitForTimeout(60);
+      const ids = await page.evaluate(() => [...document.querySelectorAll('[data-id],[data-l]')].map(e => e.dataset.id || e.dataset.l));
+      check(ids.every(x => /^[\w-]+$/.test(x)), '속성 id 가 안전하지 않음 ' + ids.join('|'));
+      check(await page.evaluate(() => window.__x) === undefined, 'XSS 실행됨(상세)');
+      await ctx.close();
+    }
+    // 저장 실패 토스트 · 다른 탭 저장 반영 · 기한 지남 문구 · 접근 이름 · 팝업 위치
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([item({ remind: [1], due: '2026-11-16' })]));
+      check((await bannerTxt(page)).includes('알림'), '배너 있음(저장 전)');
+      await page.evaluate(() => { const k = 'weekday-cal-v1', o = JSON.parse(localStorage.getItem(k)); o.items[0].rAck = '2026-11-15'; const v = JSON.stringify(o); window.dispatchEvent(new StorageEvent('storage', { key: k, newValue: v, storageArea: localStorage })); });
+      await page.waitForTimeout(80);
+      check(!(await bannerTxt(page)), '다른 탭의 확인이 반영 안 됨');
+      await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('quota'); }; });
+      await page.fill('#qa', '11/24 저장 실패'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+      check((await page.locator('#toast').textContent()).includes('저장 실패'), '저장 실패 토스트');
+      await ctx.close();
+    }
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([item({ remind: [7], due: '2026-11-12' })]));
+      const c = page.locator('.cell[data-day="2026-11-05"] .rchip');
+      check(await c.count() === 1 && /기한 지남/.test(await c.getAttribute('data-pop')) && !/확인함/.test(await c.getAttribute('data-pop')) && /기한 지남/.test(await c.getAttribute('aria-label')), '지연 미확인 칩이 확인함으로 표시 ' + (await c.getAttribute('data-pop')));
+      const bef = await c.evaluate(e => [getComputedStyle(e).position, getComputedStyle(e, '::before').top]);
+      check(bef[0] === 'relative' && bef[1] === '-3px', '칩 터치 영역 확장 ' + bef);
+      await ctx.close();
+    }
+    {
+      const { ctx, page } = await newPage({ width: 375, height: 812 }, store([item({ remind: [1], rTime: '09:00', due: '2026-11-16' })]));
+      check(await page.locator('#rpu [data-act=pack]').getAttribute('aria-label') === '확인: 감사 자료', '팝업 버튼 접근 이름');
+      check(await page.locator('#rpu [data-act=popen]').last().getAttribute('aria-label') === '항목 열기: 감사 자료', '항목 열기 접근 이름');
+      check((await page.locator('#rpu').boundingBox()).height <= 812 * 0.43, '375 팝업 높이 제한');
+      check(await page.locator('#rpu .nw').count() === 1, 'D-n 줄바꿈 방지');
+      await ctx.close();
+    }
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([item({ remind: [1], rTime: '09:00', due: '2026-11-16' })]));
+      await page.locator('[data-act=settings][data-tab=days]').click(); await page.waitForTimeout(60);
+      const r = await page.evaluate(() => [document.getElementById('rpu').getBoundingClientRect().top, document.querySelector('#modal .mh').getBoundingClientRect().bottom, document.getElementById('rpu').classList.contains('low')]);
+      check(r[2] && r[0] > r[1], '팝업이 설정 모달 머리를 가림 ' + r);
+      await ctx.close();
+    }
+    // 절전 복귀: 10:30 알림은 1시간 건너뛴 뒤에는 놓친 알림
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([item({ remind: [], rDates: [{ d: '2026-11-13', t: '10:30' }] })]));
+      check(await page.locator('#rpu').isHidden(), '10:30 전 팝업');
+      await page.clock.fastForward(60 * 60000); await page.waitForTimeout(80);
+      check(await page.locator('#rpu').isVisible() && (await page.locator('#rpu-h').textContent()) === '놓친 알림', '절전 복귀 알림이 새 알림으로 표시 ' + (await page.locator('#rpu-h').textContent().catch(() => '')));
+      await ctx.close();
+    }
+    // 미니 달력: 상세 본문을 스크롤해 버튼이 가려지면 닫힌다
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 520 }, store([item({ checklist: Array.from({ length: 12 }, (_, i) => ({ t: 'c' + i, d: false })) })]));
+      await page.locator('.chip').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=rmcal]').click(); await page.waitForTimeout(60);
+      check(await page.locator('#mcal').isVisible(), '미니 달력 안 열림');
+      await page.evaluate(() => { const d = document.querySelector('#detail .db'); d.scrollTop = d.scrollHeight; }); await page.waitForTimeout(80);
+      check(await page.locator('#mcal').isHidden(), '버튼이 가려졌는데 미니 달력이 떠 있음');
+      await ctx.close();
+    }
     console.log('  remind: V12 시나리오 실행');
   }
   execFileSync(process.execPath, [path.join(__dirname, 'remind-test.js')], { stdio: 'inherit' });
