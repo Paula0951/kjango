@@ -34,9 +34,9 @@ const LEGACY = JSON.stringify({
   style: { fontSize: 13 }, wp: { bg: '#1f2a36' },
 });
 
+const errors = [];
 (async () => {
   const browser = await chromium.launch();
-  const errors = [];
   async function newPage(vp, storage) {
     const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 1, timezoneId: 'Asia/Seoul', locale: 'ko-KR' });
     await ctx.setOffline(true);
@@ -448,11 +448,337 @@ const LEGACY = JSON.stringify({
       check(await page.locator('#mcal').isHidden(), '버튼이 가려졌는데 미니 달력이 떠 있음');
       await ctx.close();
     }
+    // 모든 ⓘ 툴팁이 뷰포트 안(8px 여백)에 있고 .modal/.db/.mb 에 잘리지 않는다 (position:fixed)
+    for (const vp of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }, { width: 768, height: 1024 }, { width: 375, height: 812 }]) {
+      const { ctx, page } = await newPage(vp, store([item({ remind: [3], rDates: [{ d: '2026-11-16', t: '' }] })]));
+      let n = 0;
+      const scan = async (label) => {
+        const cnt = await page.locator('.ti').count();
+        const L = page.locator('.ti');
+        for (let i = 0; i < cnt; i++) {
+          const ti = L.nth(i);
+          if (!(await ti.isVisible()) || await ti.evaluate(e => !!e.closest('[inert]'))) continue;
+          await ti.evaluate(e => e.scrollIntoView({ block: 'center' })); const bb = await ti.boundingBox(); if (!(await ti.evaluate((e, b) => { const x = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!x && e.contains(x); }, bb))) continue; await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await page.waitForTimeout(20);
+          const r = await ti.evaluate(e => {
+            const t = e.querySelector('.tt'), b = t.getBoundingClientRect(), a = e.getBoundingClientRect();
+            let clip = false;
+            for (let p = e.parentElement; p; p = p.parentElement) { if (getComputedStyle(p).transform !== 'none' || getComputedStyle(p).contain !== 'none') clip = true; }
+            return { pos: getComputedStyle(t).position, op: getComputedStyle(t).opacity, l: b.left, t: b.top, r: b.right, b: b.bottom, w: innerWidth, h: innerHeight, over: b.bottom > a.top && b.top < a.bottom && b.right > a.left && b.left < a.right, clip };
+          });
+          n++;
+          const ok = r.pos === 'fixed' && r.op === '1' && r.l >= 7.5 && r.t >= 7.5 && r.r <= r.w - 7.5 && r.b <= r.h - 7.5 && !r.over && !r.clip;
+          check(ok, `ⓘ 툴팁 잘림 ${vp.width}x${vp.height} ${label} #${i} ` + JSON.stringify(r));
+          await page.mouse.move(0, 0);
+        }
+      };
+      await scan('홈');
+      await page.locator('.chip').first().click(); await page.waitForTimeout(60);
+      await scan('상세');
+      await page.evaluate(() => document.querySelector('[data-act=settings][data-tab=days]').click()); await page.waitForTimeout(80);
+      for (const tab of ['days', 'remind', 'links', 'style', 'wp', 'data']) {
+        await page.evaluate(t => document.getElementById('tab-' + t).click(), tab); await page.waitForTimeout(60);
+        await scan('설정:' + tab);
+      }
+      await page.keyboard.press('Escape'); await page.waitForTimeout(60);
+      await page.evaluate(() => { const c = document.querySelector('.cell[data-day="2026-11-13"]'); c.click(); }); await page.waitForTimeout(80);
+      await scan('날짜 모달');
+      check(n >= 10, 'ⓘ 검사 개수 부족 ' + n);
+      await ctx.close();
+    }
     console.log('  remind: V12 시나리오 실행');
+
+    // ---- V13(v14 기능): 반복 생성 → 칩 ↻ → 한 회차만 삭제 → 공휴일 끄기 재적용 → 이후 모두 수정 → 새로고침 유지 ----
+    const all = p => p.evaluate(() => JSON.parse(localStorage.getItem('weekday-cal-v1')).items);
+    const ser = (items, t) => items.filter(i => i.title === t && i.sid);
+    const noOverflow = (p, sel) => p.evaluate(s => [...document.querySelectorAll(s)].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 0.5 || r.left < -0.5); }).map(e => e.dataset.act || e.id || e.className), sel);
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([]));
+      await page.fill('#qa', '주간 보고 ~매주금 #회의');
+      check((await page.locator('#qa-hint').textContent()).includes('매주 금 · 33회'), '반복 힌트 ' + (await page.locator('#qa-hint').textContent()));
+      await page.keyboard.press('Enter'); await page.waitForTimeout(80);
+      check((await page.locator('#toast').textContent()) === '11/13(금)부터 반복 33회 추가', '반복 추가 토스트 ' + (await page.locator('#toast').textContent()));
+      let it = ser(await all(page), '주간 보고');
+      check(it.length === 33 && new Set(it.map(i => i.sid)).size === 1 && new Set(it.map(i => i.id)).size === 33, '매주 금 33회 ' + it.length);
+      check(it.every(i => i.tags[0] === '회의' && i.rec && i.rec.f === 'w' && i.remind.join() === '0'), '회차 필드 복사(반복 기본 알림 = 당일)');
+      check(it.find(i => i.occ === '2026-12-25').due === '2026-12-24' && it.find(i => i.occ === '2027-01-01').due === '2026-12-31', '성탄절·신정 앞 평일');
+      // 새 회차는 이미 지난 알림을 확인 처리 → 배너는 오늘 회차의 오늘 알림만
+      check(/알림 1건/.test(await bannerTxt(page)) || !(await bannerTxt(page)), '반복 생성 뒤 알림 배너 ' + (await bannerTxt(page)));
+      const chip = page.locator('.cell[data-day="2026-11-20"] .chip').first();
+      check(await chip.locator('svg.rp').count() === 1 && /반복/.test(await chip.getAttribute('aria-label')), '칩 ↻ 표시·aria');
+      await page.screenshot({ path: path.join(OUT, 'recur-chips-1440.png') });
+      // 옮겨진 회차: 상세에 원래 날짜 줄
+      await page.locator('[data-act=next]').click(); await page.waitForTimeout(40);
+      await page.locator('.cell[data-day="2026-12-24"] .chip').first().click(); await page.waitForTimeout(60);
+      const sum = await page.locator('#d-rsum').textContent();
+      check(sum.includes('원래 12/25(금) → 12/24(목)로 당김') && sum.includes('33회 중 7번째'), '상세 반복 요약 ' + sum);
+      await page.screenshot({ path: path.join(OUT, 'recur-detail-1440.png') });
+      // 한 회차만 삭제 (11/27)
+      await page.locator('[data-act=prev]').click(); await page.waitForTimeout(40);
+      await page.locator('.cell[data-day="2026-11-27"] .chip').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=armdel]').click();
+      check(await page.locator('#detail [data-act=del]').textContent() === '이 회차만' && await page.locator('#detail [data-act=delall]').count() === 1, '삭제 선택 버튼');
+      await page.screenshot({ path: path.join(OUT, 'recur-delete-arm-1440.png') });
+      await page.locator('#detail [data-act=del]').click(); await page.waitForTimeout(60);
+      it = ser(await all(page), '주간 보고');
+      check(it.length === 32 && !it.some(i => i.occ === '2026-11-27') && it.every(i => i.rec.skip.includes('2026-11-27')), '이 회차만 삭제 ' + it.length);
+      // 공휴일 12/25 끄기 → 다시 적용: 12/25로 돌아오고, 지운 11/27은 안 생김
+      await page.locator('[data-act=settings][data-tab=days]').click();
+      await page.locator('#hol-2026-12-25').uncheck(); await page.waitForTimeout(60);
+      await page.keyboard.press('Escape');
+      it = ser(await all(page), '주간 보고');
+      check(it.find(i => i.occ === '2026-12-25').due === '2026-12-25' && !it.some(i => i.occ === '2026-11-27') && it.length === 32, '공휴일 끄기 재적용 ' + it.length);
+      // 손으로 옮긴 회차는 이 회차만
+      await page.locator('.cell[data-day="2026-11-20"] .chip').first().click(); await page.waitForTimeout(60);
+      await page.fill('#d-due', '2026-11-19'); await page.waitForTimeout(250);
+      check((await page.locator('#d-rsum').textContent()).includes('원래 11/20(금) → 11/19(목)로 옮김'), '옮긴 회차 줄 ' + (await page.locator('#d-rsum').textContent()));
+      it = ser(await all(page), '주간 보고');
+      check(it.find(i => i.occ === '2026-11-20').rMoved === true && it.find(i => i.occ === '2026-11-20').due === '2026-11-19', 'rMoved 저장');
+      // 이후 모두 수정: 12/11 회차에서 월요일 추가 → 앞 회차는 12/10까지, 뒤는 월·금
+      await page.locator('[data-act=next]').click(); await page.waitForTimeout(40);
+      await page.locator('.cell[data-day="2026-12-11"] .chip').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=rday][data-v="1"]').click(); await page.waitForTimeout(40);
+      check((await page.locator('#d-rsum').textContent()).startsWith('매주 월·금'), '초안 요약 ' + (await page.locator('#d-rsum').textContent()));
+      check(await page.locator('#detail [data-act=rapply]').textContent() === '이후 모두 바꾸기', '이후 모두 바꾸기 버튼');
+      await page.screenshot({ path: path.join(OUT, 'recur-draft-1440.png') });
+      await page.locator('#detail [data-act=rapply]').click(); await page.waitForTimeout(80);
+      it = ser(await all(page), '주간 보고');
+      const early = it.filter(i => i.occ < '2026-12-11'), late = it.filter(i => i.occ >= '2026-12-11');
+      check(new Set(early.map(i => i.sid)).size === 1 && new Set(late.map(i => i.sid)).size === 1 && early[0].sid !== late[0].sid, '이후 모두: 묶음 분리');
+      check(early.every(i => i.rec.until === '2026-12-10') && late.every(i => i.rec.days.join() === '1,5'), '앞 회차 끝 = 12/10, 뒤 회차 월·금');
+      check(late.some(i => i.due === '2026-12-14') && early.length === 3, '12/14(월) 회차 생김 ' + early.length);
+      const nAfter = it.length;
+      // 이후 모두에 적용 (제목)
+      await page.locator('.cell[data-day="2026-12-14"] .chip').first().click(); await page.waitForTimeout(60);
+      await page.fill('#d-title', '주간 보고 v2'); await page.waitForTimeout(250);
+      await page.locator('#detail [data-act=armrcopy]').click();
+      await page.locator('#detail [data-act=rcopy]').click(); await page.waitForTimeout(60);
+      const v2 = (await all(page)).filter(i => i.title === '주간 보고 v2');
+      check(v2.length === late.filter(i => i.occ >= '2026-12-14').length, '이후 모두에 적용 ' + v2.length);
+      // 새로고침 유지
+      await page.reload(); await page.waitForTimeout(150);
+      const after = (await all(page)).filter(i => i.sid);
+      check(after.length === nAfter, '새로고침 뒤 회차 수 ' + after.length + '/' + nAfter);
+      check(await page.locator('#grid .chip svg.rp').count() > 0, '새로고침 뒤 ↻');
+      // 이후 모두 삭제 (1/4 회차부터)
+      await page.locator('[data-act=next]').click(); await page.waitForTimeout(40);
+      await page.locator('[data-act=next]').click(); await page.waitForTimeout(40);
+      await page.locator('.cell[data-day="2027-01-04"] .chip').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=armdel]').click();
+      await page.locator('#detail [data-act=delall]').click(); await page.waitForTimeout(60);
+      const rest = (await all(page)).filter(i => i.sid);
+      check(rest.every(i => i.due < '2027-01-04') && rest.length > 0, '이후 모두 삭제 ' + rest.length);
+      check(/이후 \d+회 삭제/.test(await page.locator('#toast').textContent()), '이후 모두 삭제 토스트');
+      // 복제는 단일 항목
+      await page.locator('[data-act=prev]').click(); await page.waitForTimeout(40);
+      await page.locator('.cell[data-day="2026-12-14"] .chip').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=dup]').click(); await page.waitForTimeout(60);
+      const dupd = (await all(page)).find(i => i.title.endsWith('(복사)'));
+      check(dupd && !dupd.sid && !dupd.occ && !dupd.rec, '복제는 단일 항목');
+      // 다른 탭의 저장(storage 이벤트)으로 회차가 다시 만들어지지 않는다
+      const before = (await all(page)).length;
+      await page.evaluate(() => { const k = 'weekday-cal-v1'; window.dispatchEvent(new StorageEvent('storage', { key: k, newValue: localStorage.getItem(k), storageArea: localStorage })); });
+      await page.waitForTimeout(80);
+      check((await all(page)).length === before && (await page.evaluate(() => document.querySelectorAll('#grid .chip').length)) > 0, '다른 탭 저장 반영 후 회차 수 그대로');
+      await ctx.close();
+    }
+    // 상세 패널에서 반복 만들기 → 매월 둘째 금 → 끝 횟수 · 375/1440 잘림
+    for (const vp of [{ width: 1440, height: 900 }, { width: 375, height: 812 }]) {
+      const tag = vp.width;
+      const { ctx, page } = await newPage(vp, store([item({ due: '2026-11-13', remind: [] })]));
+      await page.locator('.cell[data-day="2026-11-13"] .chip').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=rkind][data-v=m]').click(); await page.waitForTimeout(40);
+      check(await page.locator('#detail [data-act=rmon]').count() === 3, `[${tag}] 매월 방식 3개(13일·둘째 금·말일) ` + (await page.locator('#detail [data-act=rmon]').allTextContents()).join('|'));
+      await page.locator('#detail [data-act=rmon][data-v=nth]').click(); await page.waitForTimeout(40);
+      await page.locator('#detail [data-act=rend][data-v=count]').click(); await page.waitForTimeout(40);
+      await page.fill('#d-rcnt', '5'); await page.waitForTimeout(40);
+      check((await page.locator('#d-rsum').textContent()) === '매월 둘째 금 · 5회', `[${tag}] 초안 요약 ` + (await page.locator('#d-rsum').textContent()));
+      const ov = await noOverflow(page, '#detail button, #detail input');
+      check(ov.length === 0, `[${tag}] 반복 섹션 잘림 ` + ov.join(','));
+      await page.locator('#d-rsum').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(OUT, `recur-make-${tag}.png`) });
+      await page.locator('#detail [data-act=rapply]').click(); await page.waitForTimeout(80);
+      const s = ser(await all(page), '감사 자료');
+      check(s.map(i => i.due).join() === '2026-11-13,2026-12-11,2027-01-08,2027-02-12,2027-03-12', `[${tag}] 둘째 금 5회 ` + s.map(i => i.due).join());
+      check((await page.locator('#d-title').inputValue()) === '감사 자료', `[${tag}] 적용 뒤 상세 유지`);
+      await page.locator('#detail [data-act=armdel]').click(); await page.waitForTimeout(40);
+      const ov2 = await noOverflow(page, '#detail .dfoot button');
+      check(ov2.length === 0, `[${tag}] 삭제 버튼 잘림 ` + ov2.join(','));
+      const tops2 = await page.evaluate(() => [...document.querySelectorAll('#detail .dfoot .btn')].map(b => Math.round(b.getBoundingClientRect().top)));
+      check(tops2.length === 3 && new Set(tops2).size === 1, `[${tag}] 삭제 확인 버튼 한 줄 ` + tops2.join(','));
+      await page.screenshot({ path: path.join(OUT, `recur-delete-${tag}.png`) });
+      await ctx.close();
+    }
+    // 예시 데이터(창립기념일 11/27 칠하기) 그대로: 11/27 회차는 11/26 → 예시 지우기 → 11/27로 돌아옴. 375 칸에서 ↻ 와 제목
+    {
+      const { ctx, page } = await newPage({ width: 375, height: 812 });
+      await page.fill('#qa', '주간 보고 ~매주금'); await page.keyboard.press('Enter'); await page.waitForTimeout(80);
+      check(ser(await all(page), '주간 보고').find(i => i.occ === '2026-11-27').due === '2026-11-26', '예시 지정일 11/27 → 11/26');
+      const w = await page.evaluate(() => [...document.querySelectorAll('#grid .chip')].filter(c => c.querySelector('.rp')).map(c => c.querySelector('.t').clientWidth));
+      check(w.length > 0 && w.every(x => x > 0), '375 칸에서 반복 칩 제목 폭 0 ' + w.join(','));
+      await page.screenshot({ path: path.join(OUT, 'recur-grid-375.png') });
+      await page.locator('#banner [data-act=clearex]').click(); await page.waitForTimeout(60);
+      check(ser(await all(page), '주간 보고').find(i => i.occ === '2026-11-27').due === '2026-11-27', '예시 지우기 뒤 11/27로 복귀');
+      await ctx.close();
+    }
+    // 평일 매일: 회차 수·저장 크기·그리기 시간, 지정일 추가 시 재적용
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([]));
+      await page.fill('#qa', '일일 점검 ~매일'); await page.keyboard.press('Enter'); await page.waitForTimeout(80);
+      const d = ser(await all(page), '일일 점검');
+      check(d.length === 156 && !d.some(i => i.due === '2026-12-25'), '평일 매일 156회 ' + d.length);
+      const perf = await page.evaluate(() => { const t = performance.now(); for (let i = 0; i < 5; i++) document.querySelector('[data-act=next]').click(); for (let i = 0; i < 5; i++) document.querySelector('[data-act=prev]').click(); return { ms: (performance.now() - t) / 10, kb: localStorage.getItem('weekday-cal-v1').length / 1024 }; });
+      console.log(`  recur: 평일 매일 156회 · 한 달 그리기 ${perf.ms.toFixed(1)}ms · 저장 ${perf.kb.toFixed(0)}KB`);
+      check(perf.ms < 200 && perf.kb < 1500, '성능 ' + JSON.stringify(perf));
+      await page.locator('[data-act=settings][data-tab=days]').click();
+      await page.fill('#c-date', '2026-11-18'); await page.fill('#c-name', '휴가'); await page.locator('[data-act=cadd]').click(); await page.waitForTimeout(60);
+      check(!ser(await all(page), '일일 점검').some(i => i.due === '2026-11-18'), '지정 휴무일 추가 → 그날 회차 삭제');
+      await page.locator('#co-' + (await page.evaluate(() => JSON.parse(localStorage.getItem('weekday-cal-v1')).customs[0].id))).uncheck(); await page.waitForTimeout(60);
+      check(ser(await all(page), '일일 점검').some(i => i.due === '2026-11-18'), '칠하기 끄면 회차 다시 생김');
+      await ctx.close();
+    }
+    // 백업 방어: 잘못된 sid/rec, 같은 sid+occ 중복(구버전 복제), XSS sid
+    {
+      const evil = '"><img src=x onerror="window.__y=1">';
+      const rec = { f: 'w', days: [5], from: '2026-11-13', until: '', count: 0, skip: [] };
+      const bad = [item({ id: 'k1', due: '2026-11-13', sid: 'g1', occ: '2026-11-13', rec }), item({ id: 'k2', due: '2026-11-13', sid: 'g1', occ: '2026-11-13', rec }), item({ id: 'k3', due: '2026-11-16', sid: evil, occ: '2026-11-16', rec }), item({ id: 'k4', due: '2026-11-17', sid: 'g2', occ: '2026-11-17', rec: { f: 'zz' } }), item({ id: 'k5', due: '2026-11-18', sid: 'g3', occ: '2026-02-30', rec })];
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(bad));
+      await page.locator('.chip').first().click(); await page.waitForTimeout(60);
+      check(await page.evaluate(() => window.__y) === undefined, 'XSS sid 실행됨');
+      const st = await page.evaluate(() => { const S = JSON.parse(localStorage.getItem('weekday-cal-v1') || 'null'); return S && S.items.map(i => [i.id, i.sid, i.occ, !!i.rec]); });
+      // 첫 렌더에선 저장 전일 수 있어 직접 저장을 유도
+      await page.fill('#d-title', '감사 자료'); await page.waitForTimeout(250);
+      const st2 = await page.evaluate(() => JSON.parse(localStorage.getItem('weekday-cal-v1')).items.map(i => [i.id, i.sid, i.occ, !!i.rec]));
+      check(JSON.stringify(st2) === JSON.stringify([['k1', 'g1', '2026-11-13', true], ['k2', '', '', false], ['k3', '', '', false], ['k4', '', '', false], ['k5', '', '', false]]), '반복 필드 정규화 ' + JSON.stringify(st2 || st));
+      await ctx.close();
+    }
+    console.log('  recur: V13 시나리오 실행');
+    // ---- v15 회귀: PR #4 적대적 리뷰 결함 ----
+    const act = p => p.evaluate(() => { const a = document.activeElement; return a && a.dataset ? (a.dataset.act || a.id || a.tagName) : null; });
+    {
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([]));
+      // 10) 틀린 반복 토큰은 오류, 제목에 안 들어감
+      for (const t of ['주간보고 ~매주토', '주간보고 ~매주일', 'x ~매월다섯째금', 'x ~ 매주금', 'x ~매주금 ~매주월']) {
+        await page.fill('#qa', t);
+        check((await page.locator('#qa-hint').textContent()) === '반복 형식 확인 (예: ~매주금)', '틀린 반복 힌트 ' + t);
+        await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      }
+      check((await all(page)).length === 0, '틀린 반복 토큰으로 항목 생김 ' + (await all(page)).map(i => i.title).join('|'));
+      // 3) 반복 3개(매일)를 만들어도 기본 알림은 당일만 → 배너 1건 이하, 내일 칸에 알림 칩 없음
+      for (const t of ['예산 보고 ~매일', '시스템 점검 ~매일', '회의 자료 ~매일']) { await page.fill('#qa', t); await page.keyboard.press('Enter'); await page.waitForTimeout(60); }
+      const its = (await all(page)).filter(i => i.sid);
+      check(its.length === 156 * 3 && its.every(i => i.remind.join() === '0'), '매일 반복 기본 알림 = 당일 ' + its.length);
+      check(await page.locator('.cell[data-day="2026-11-16"] .rchip').count() === 0 && await page.locator('.cell[data-day="2026-11-09"] .rchip').count() === 0, '반복 알림 칩이 칸을 덮음');
+      // 14) 토스트는 클릭을 막지 않음
+      check(await page.evaluate(() => getComputedStyle(document.getElementById('toast')).pointerEvents) === 'none', '토스트 pointer-events');
+      // 2) 진행 중 회차는 지정 휴무일 추가로 안 지워지고, 지정일을 지우면 원래대로
+      await page.locator('.cell[data-day="2026-11-18"] .chip').first().click(); await page.waitForTimeout(60);
+      const doingId = await page.locator('.cell[data-day="2026-11-18"] .chip').first().getAttribute('data-id');
+      await page.locator('#detail [data-act=status][data-v=doing], #detail [data-f=status][data-v=doing]').first().click().catch(() => {});
+      await page.fill('#d-memo', '진행 메모'); await page.waitForTimeout(250);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(40);
+      await page.locator('[data-act=settings][data-tab=days]').click();
+      await page.fill('#c-date', '2026-11-18'); await page.fill('#c-name', '휴가'); await page.locator('[data-act=cadd]').click(); await page.waitForTimeout(60);
+      let st = await all(page);
+      check(st.some(i => i.id === doingId && i.memo === '진행 메모') && st.filter(i => i.sid && i.due === '2026-11-18').length === 1, '지정 휴무일 추가: 메모 있는 회차는 남고 빈 회차만 지움');
+      await page.locator('[data-act=cdel]').first().click(); await page.waitForTimeout(60);
+      st = await all(page);
+      check(st.filter(i => i.sid && i.due === '2026-11-18').length === 3 && st.some(i => i.id === doingId), '지정일 지우면 원래대로 3개 ' + st.filter(i => i.sid && i.due === '2026-11-18').length);
+      await ctx.close();
+    }
+    {
+      // 1) 이후 모두 바꾸기: 완료한 지난 회차(anchor)를 지우거나 옮기지 않음
+      const rec = { f: 'w', days: [1, 3], from: '2026-11-02', until: '', count: 0, skip: [] };
+      const g = ['2026-11-02', '2026-11-04', '2026-11-09', '2026-11-11', '2026-11-16', '2026-11-18', '2026-11-23', '2026-11-25'].map((d, j) => item({ id: 'w' + j, title: '회의록', due: d, sid: 'gw', occ: d, rec, remind: [] }));
+      g[2].status = 'done'; g[2].memo = '11/9 결론';
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(g));
+      await page.locator('[data-act=item][data-id=w2]').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=rday][data-v="1"]').click(); await page.waitForTimeout(40);
+      await page.locator('#detail [data-act=rapply]').click(); await page.waitForTimeout(80);
+      const k = (await all(page)).find(i => i.id === 'w2');
+      check(k && k.due === '2026-11-09' && k.status === 'done' && k.memo === '11/9 결론', '완료한 anchor 유지 ' + JSON.stringify(k && [k.due, k.status, k.sid]));
+      // 12·13) arm 포커스 · Esc는 arm/초안만 풀기 · 16) aria-label · 15) 삭제 버튼 한 줄
+      await page.locator('[data-act=item][data-id=w7]').first().click(); await page.waitForTimeout(60);
+      await page.locator('#detail [data-act=armdel]').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      check(await act(page) === 'disarm', 'armdel 뒤 포커스 ' + await act(page));
+      const tops = await page.evaluate(() => [...document.querySelectorAll('#detail .dfoot .btn')].map(b => [b.dataset.act, Math.round(b.getBoundingClientRect().top), b.getAttribute('aria-label')]));
+      check(new Set(tops.map(x => x[1])).size === 1 && tops.length === 3, '삭제 arm 버튼 한 줄 ' + JSON.stringify(tops));
+      check(tops.find(x => x[0] === 'del')[2] === '이 회차만 삭제' && tops.find(x => x[0] === 'delall')[2] === '이후 모두 삭제', '삭제 arm aria-label');
+      await page.keyboard.press('Escape'); await page.waitForTimeout(40);
+      check(await page.locator('#detail .db').count() === 1 && await act(page) === 'armdel', 'Esc: 삭제 arm만 풀고 트리거로 ' + await act(page));
+      await page.locator('#detail [data-act=disarm]').count();
+      await page.locator('#detail [data-act=armrcopy]').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      check(await act(page) === 'disarm', 'armrcopy 뒤 포커스');
+      await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      check(await act(page) === 'armrcopy', '취소 뒤 트리거로 ' + await act(page));
+      await page.keyboard.press('Enter'); await page.waitForTimeout(40); await page.keyboard.press('Tab'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+      check(await act(page) === 'armrcopy', 'rcopy 뒤 트리거로 ' + await act(page));
+      await page.locator('#detail [data-act=rday][data-v="2"]').click(); await page.waitForTimeout(40);
+      await page.locator('#detail [data-act=rcancel]').focus(); await page.keyboard.press('Enter'); await page.waitForTimeout(40);
+      check(await act(page) === 'rkind', 'rcancel 뒤 포커스 ' + await act(page));
+      await page.locator('#detail [data-act=rday][data-v="2"]').click(); await page.waitForTimeout(40);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(40);
+      check(await page.locator('#detail .db').count() === 1 && await page.locator('#detail [data-act=rapply]').count() === 0, 'Esc: 반복 초안만 풀기');
+      check(await page.locator('#detail .ti[aria-label="반복 도움말"]').count() === 1, 'ⓘ 반복 도움말 이름');
+      await ctx.close();
+    }
+    {
+      // 9) 저장된 반복(횟수 10)의 횟수 칸에 바로 입력: 첫 글자에 다시 그려지지 않아 캐럿 유지(20 → 20). 400 초과는 .err·적용 막음
+      const rc = { f: 'w', days: [5], from: '2026-11-13', until: '', count: 10, skip: [] }, ru = Object.assign({}, rc, { count: 0, until: '2027-01-29' });
+      const g = ['2026-11-13', '2026-11-20', '2026-11-27'].map((d, j) => item({ id: 'c' + j, title: '횟수', due: d, sid: 'gc', occ: d, rec: rc, remind: [] }))
+        .concat(['2026-11-16'].map(d => item({ id: 'u0', title: '끝날', due: d, sid: 'gu', occ: d, rec: Object.assign({}, ru, { days: [1], from: d }), remind: [] })));
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(g));
+      await page.locator('[data-act=item][data-id=c1]').first().click(); await page.waitForTimeout(60);
+      await page.locator('#d-rcnt').selectText(); await page.keyboard.press('Backspace');
+      await page.locator('#d-rcnt').pressSequentially('20'); await page.waitForTimeout(40);
+      check(await page.inputValue('#d-rcnt') === '20' && (await page.locator('#d-rsum').textContent()).includes('20회'), '횟수 칸 첫 입력 20 → ' + await page.inputValue('#d-rcnt'));
+      check((await page.locator('#detail [data-act=rapply]').textContent().catch(() => '')) === '이후 모두 바꾸기', '횟수 입력 뒤 적용 버튼');
+      await page.locator('#d-rcnt').fill('401'); await page.waitForTimeout(40);
+      check(await page.locator('#d-rsum .err').count() === 1 && await page.locator('#detail [data-act=rapply]').count() === 0, '횟수 401: 오류·적용 막음');
+      // 저장된 끝 날짜를 비우면 무기한으로 적용되지 않음
+      await page.locator('[data-act=item][data-id=u0]').first().click(); await page.waitForTimeout(60);
+      await page.fill('#d-runtil', ''); await page.waitForTimeout(40);
+      check(await page.locator('#d-rsum .err').count() === 1 && await page.locator('#detail [data-act=rapply]').count() === 0, '빈 끝 날짜: 오류·적용 막음');
+      await ctx.close();
+    }
+    {
+      // 11) ⓘ가 스크롤로 상세 본문 밖에 나갔다 돌아오면 다시 뜸
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store([item({ id: 't0', due: '2026-11-20', sid: 'gt', occ: '2026-11-20', rec: { f: 'w', days: [5], from: '2026-11-20', until: '', count: 0, skip: [] } })]));
+      await page.locator('[data-act=item][data-id=t0]').first().click(); await page.waitForTimeout(60);
+      const tiSel = '#detail .ti[aria-label="반복 도움말"]';
+      await page.locator(tiSel).focus(); await page.waitForTimeout(30);
+      await page.evaluate(() => { const db = document.querySelector('#detail .db'); db.scrollTop = 5000; }); await page.waitForTimeout(40);
+      await page.evaluate(() => { const db = document.querySelector('#detail .db'); db.scrollTop = 0; }); await page.waitForTimeout(40);
+      await page.mouse.move(5, 5); await page.locator(tiSel).scrollIntoViewIfNeeded(); await page.locator(tiSel).hover(); await page.waitForTimeout(40);
+      check(await page.evaluate(s => !document.querySelector(s).classList.contains('tt-off') && getComputedStyle(document.querySelector(s + ' .tt')).opacity === '1', tiSel), '스크롤 뒤 툴팁 안 뜸');
+      await ctx.close();
+    }
+    {
+      // 7) 구버전에서 기한만 바꾼 회차는 rMoved로 보고 되돌리지 않음 · 8) '__proto__' sid · 2020 시작일
+      const rec = { f: 'w', days: [5], from: '2026-11-06', until: '', count: 0, skip: [] }, old = Object.assign({}, rec, { from: '2020-01-03' });
+      const its = [item({ id: 'o1', due: '2026-12-15', sid: 'go', occ: '2026-12-11', rec }), item({ id: 'o2', due: '2026-12-18', sid: 'go', occ: '2026-12-18', rec }),
+        item({ id: 'p1', due: '2026-12-25', sid: '__proto__', occ: '2026-12-25', rec }), item({ id: 'z1', due: '2026-12-04', sid: 'gz', occ: '2026-12-04', rec: old }), item({ id: 'z2', due: '2026-12-11', sid: 'gz', occ: '2026-12-11', rec: old })];
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(its));
+      await page.locator('[data-act=settings][data-tab=days]').click();
+      await page.locator('#hol-2026-12-25').uncheck(); await page.waitForTimeout(60);
+      const st = await all(page), by = id => st.find(i => i.id === id);
+      check(by('o1') && by('o1').due === '2026-12-15' && by('o1').rMoved === true, '구버전에서 옮긴 회차 유지 ' + JSON.stringify(by('o1')));
+      check(st.filter(i => i.sid === '__proto__').length > 1, "'__proto__' 묶음도 재적용");
+      check(by('z1') && by('z2') && st.filter(i => i.sid === 'gz').length > 2, '2020 시작일 묶음 회차 유지');
+      await ctx.close();
+    }
+    {
+      // 16) .more 높이 24px
+      const many = Array.from({ length: 8 }, (_, j) => item({ id: 'm' + j, title: '항목' + j, due: '2026-11-17', remind: [] }));
+      const { ctx, page } = await newPage({ width: 1440, height: 900 }, store(many));
+      const h = await page.evaluate(() => { const m = document.querySelector('.cell[data-day="2026-11-17"] .more'); return m && m.getBoundingClientRect().height; });
+      check(h >= 24, '.more 높이 ' + h);
+      await ctx.close();
+    }
+    console.log('  recur: v15 회귀 실행');
   }
   execFileSync(process.execPath, [path.join(__dirname, 'remind-test.js')], { stdio: 'inherit' });
 
   await browser.close();
   if (errors.length) { console.error('✗ ' + errors.length + ' error(s)\n' + errors.join('\n')); process.exit(1); }
   console.log('✓ 콘솔 에러 0, 키보드 흐름 OK, 구버전 데이터 OK');
-})().catch(e => { console.error(e); process.exit(1); });
+})().catch(e => { console.error(e); console.error(errors.join('\n')); process.exit(1); });
